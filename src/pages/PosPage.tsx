@@ -120,7 +120,7 @@ export default function PosPage() {
     if (cart.length === 0) return;
     try {
       await api.post("/sales/pending", {
-        items: cart.map(c => ({ productId: c.product.id, quantity: c.quantity, price: c.customPrice })),
+        items: cart.map(c => ({ productId: c.product.id, variantId: c.variantId, quantity: c.quantity, price: c.customPrice })),
         total: cartTotal,
       });
       setCart([]);
@@ -147,6 +147,8 @@ export default function PosPage() {
       },
       quantity: Number(item.quantity),
       customPrice: Number(item.price),
+      variantId: item.variant_id ?? undefined,
+      variantLabel: item.variants ? variantLabel(item.variants) : undefined,
     }));
     setCart(items);
     setShowPending(false);
