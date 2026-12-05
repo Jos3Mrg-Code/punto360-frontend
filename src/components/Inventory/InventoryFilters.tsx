@@ -1,6 +1,6 @@
 import { NavLink } from "react-router-dom";
 import { scannerNormalize } from "../../utils/scannerFix";
-import { Plus, Search, Filter, ScanLine } from "lucide-react";
+import { Plus, Search, Filter, ScanLine, BookOpen } from "lucide-react";
 import { useState, lazy, Suspense } from "react";
 
 const BarcodeScanner = lazy(() => import("./BarcodeScanner"));
@@ -14,9 +14,11 @@ interface InventoryFiltersProps {
     setFilterCategory: (val: string) => void;
     categories: string[];
     canCreate?: boolean;
+    /** Abre el generador del catalogo PDF */
+    onCatalog?: () => void;
 }
 
-export default function InventoryFilters({ searchQuery, setSearchQuery, filterType, setFilterType, filterCategory, setFilterCategory, categories, canCreate = true }: InventoryFiltersProps) {
+export default function InventoryFilters({ searchQuery, setSearchQuery, filterType, setFilterType, filterCategory, setFilterCategory, categories, canCreate = true, onCatalog }: InventoryFiltersProps) {
     const [showScanner, setShowScanner] = useState(false);
 
     const handleDetected = (code: string) => {
@@ -36,6 +38,17 @@ export default function InventoryFilters({ searchQuery, setSearchQuery, filterTy
                         <h3 className="text-[10px] font-black text-app-text-muted uppercase tracking-[0.3em]">Gestión de Filtros</h3>
                     </div>
 
+                    <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                    {onCatalog && (
+                        <button
+                            type="button"
+                            onClick={onCatalog}
+                            className="flex items-center gap-2 bg-pink-500/10 hover:bg-pink-500/20 text-pink-400 border border-pink-500/30 px-5 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all active:scale-95 w-full sm:w-auto justify-center"
+                        >
+                            <BookOpen size={16} />
+                            Catálogo PDF
+                        </button>
+                    )}
                     {canCreate && (
                         <NavLink
                             to="/nuevo_producto"
@@ -45,6 +58,7 @@ export default function InventoryFilters({ searchQuery, setSearchQuery, filterTy
                             Nuevo Producto
                         </NavLink>
                     )}
+                    </div>
                 </div>
 
                 {/* Fila de Controles */}

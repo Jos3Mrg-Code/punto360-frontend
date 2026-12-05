@@ -4,6 +4,8 @@ import { api } from "../../api/axios";
 import { PlusCircle, Loader2, Layers, Trash2, Plus, X, ChevronDown, ChevronUp, CheckCircle2, Sparkles, ScanLine } from "lucide-react";
 import { toast } from "../../lib/toast";
 import BarcodeScannerModal from "../ui/BarcodeScannerModal";
+import ProductImagesManager from "./ProductImagesManager";
+import { uploadPendingImages, type PendingImage } from "../../lib/productImages";
 import type { ProductRow } from "../../pages/InventoryPage";
 import { buildShortVariantSku, cartesian, sortVariantsByAttributes } from "../../utils/skuUtils";
 
@@ -155,8 +157,11 @@ function AttributeCard({ attr, productId, onDelete, onValueAdded }: {
 }
 
 export default function NewProductFields({ initialData, onSaveSuccess, onCancel, fromPurchase = false }: NewProductFieldsProps) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const isEdit = !!initialData;
+  const canManageImages = hasPermission("inventory.manage") || user?.role === "ADMIN";
+  // Fotos elegidas antes de crear el producto; se suben justo despues del POST
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [activeProductId, setActiveProductId] = useState<string | null>(initialData?.id ?? null);
   const [productJustCreated, setProductJustCreated] = useState(false);
 
@@ -446,6 +451,12 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
         });
         const newProductId: string = res.data.id;
 
+        if (pendingImages.length) {
+          const failed = await uploadPendingImages(newProductId, pendingImages);
+          setPendingImages([]);
+          if (failed) toast.warning(`${failed} foto(s) no se pudieron subir; puedes intentarlo al editar el producto`);
+        }
+
         if (form.has_variants) {
           setActiveProductId(newProductId);
           setProductJustCreated(true);
@@ -699,6 +710,15 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
           </div>
         </div>
       )}
+
+      {/* ── Fotos ── */}
+      <ProductImagesManager
+        productId={activeProductId}
+        canEdit={canManageImages}
+        attributesVersion={attributes.map(a => a.values.map(v => v.id + v.value).join(",")).join("|")}
+        pending={pendingImages}
+        onPendingChange={setPendingImages}
+      />
 
       {/* ── Panel de Variantes ── */}
       {showVariantPanel && (

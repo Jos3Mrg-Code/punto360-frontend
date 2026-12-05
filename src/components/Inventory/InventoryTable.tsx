@@ -1,4 +1,4 @@
-import { Edit2, PackageSearch, Power, PowerOff, Printer, ChevronLeft, ChevronRight, Globe, GlobeLock } from "lucide-react";
+import { Edit2, FileText, ImageOff, Loader2, PackageSearch, Power, PowerOff, Printer, ChevronLeft, ChevronRight, Globe, GlobeLock } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "../../lib/toast";
@@ -11,13 +11,26 @@ interface InventoryTableProps {
   isLoading: boolean;
   onRefresh: () => void;
   onEdit?: (product: ProductRow) => void;
+  /** Genera la ficha PDF del producto; sheetLoadingId marca cual se esta generando */
+  onSheet?: (product: ProductRow) => void;
+  sheetLoadingId?: string | null;
   selectedIds?: string[];
   setSelectedIds?: (ids: string[]) => void;
 }
 
 const PAGE_SIZE = 20;
 
-export default function InventoryTable({ products, isLoading, onRefresh, onEdit, selectedIds = [], setSelectedIds }: InventoryTableProps) {
+function Thumb({ url, size }: { url?: string | null; size: number }) {
+  return (
+    <div className="shrink-0 rounded-lg overflow-hidden border border-app-border bg-white flex items-center justify-center" style={{ width: size, height: size }}>
+      {url
+        ? <img src={url} alt="" loading="lazy" className="w-full h-full object-contain" />
+        : <ImageOff size={size * 0.4} className="text-slate-300" />}
+    </div>
+  );
+}
+
+export default function InventoryTable({ products, isLoading, onRefresh, onEdit, onSheet, sheetLoadingId, selectedIds = [], setSelectedIds }: InventoryTableProps) {
   const { hasPermission, user } = useAuth();
   const navigate = useNavigate();
   const canViewFinancials = hasPermission("reports.view");
@@ -179,7 +192,9 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
                     </td>
                   )}
                   <td className="px-6 py-4 font-mono text-app-accent font-black tracking-tighter">{p.sku}</td>
-                  <td className="px-6 py-4 font-black text-xs uppercase tracking-tight">{p.name}</td>
+                  <td className="px-6 py-4 font-black text-xs uppercase tracking-tight">
+                    <div className="flex items-center gap-3"><Thumb url={p.coverUrl} size={36} /><span>{p.name}</span></div>
+                  </td>
                   {canViewFinancials && <td className="px-6 py-4 font-black">${Number(p.sale_price).toLocaleString()}</td>}
                   <td className="px-6 py-4 text-center">
                     <span className="font-black text-base">{p.stockCount.toLocaleString()}</span>
@@ -191,6 +206,16 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right space-x-2 opacity-50 group-hover:opacity-100 transition-opacity">
+                    {onSheet && (
+                      <button
+                         onClick={() => onSheet(p)}
+                         disabled={sheetLoadingId === p.id}
+                         className="p-2 bg-pink-500/10 text-pink-400 hover:bg-pink-500/20 rounded-lg transition-all"
+                         title="Ficha PDF"
+                      >
+                        {sheetLoadingId === p.id ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+                      </button>
+                    )}
                     <button 
                        onClick={() => goToLabels(p)}
                        className="p-2 bg-app-accent/10 text-app-accent hover:bg-app-accent/20 rounded-lg transition-all" 
@@ -233,9 +258,12 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
             {paginated.map((p) => (
                 <div key={p.id} className={`p-4 flex flex-col gap-3 ${!p.is_active ? 'bg-app-bg opacity-50' : p.stockCount === 0 ? 'bg-rose-500/5' : ''}`}>
                     <div className="flex justify-between items-start">
-                        <div className="flex flex-col gap-1 min-w-0">
-                            <span className="font-mono text-[10px] text-app-accent font-black tracking-tighter uppercase">{p.sku}</span>
-                            <h4 className="font-black text-xs uppercase tracking-tight text-app-text truncate">{p.name}</h4>
+                        <div className="flex items-center gap-3 min-w-0">
+                            <Thumb url={p.coverUrl} size={44} />
+                            <div className="flex flex-col gap-1 min-w-0">
+                                <span className="font-mono text-[10px] text-app-accent font-black tracking-tighter uppercase">{p.sku}</span>
+                                <h4 className="font-black text-xs uppercase tracking-tight text-app-text truncate">{p.name}</h4>
+                            </div>
                         </div>
                         <div className="flex flex-col items-end">
                             {canViewFinancials && <span className="font-black text-base text-app-text">${Number(p.sale_price).toLocaleString()}</span>}
@@ -260,6 +288,16 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
                                 className="p-3 bg-blue-500/10 text-blue-400 rounded-xl"
                             >
                                 <Edit2 size={18} />
+                            </button>
+                          )}
+                          {onSheet && (
+                            <button
+                                onClick={() => onSheet(p)}
+                                disabled={sheetLoadingId === p.id}
+                                className="p-3 bg-pink-500/10 text-pink-400 rounded-xl"
+                                title="Ficha PDF"
+                            >
+                                {sheetLoadingId === p.id ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
                             </button>
                           )}
                           <button

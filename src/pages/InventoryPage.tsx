@@ -6,6 +6,9 @@ import { useAuth } from "../auth/AuthContext";
 import { PackageOpen, X } from "lucide-react";
 import { api } from "../api/axios";
 import NewProductFields from "../components/products/NewProductFields";
+import CatalogModal from "../components/Inventory/CatalogModal";
+import { generateProductSheetPdf, type RawProduct } from "../lib/catalogPdf";
+import { toast } from "../lib/toast";
 
 export interface ProductRow {
   id: string;
@@ -14,6 +17,10 @@ export interface ProductRow {
   cost_price: number;
   sale_price: number;
   stockCount: number;
+  /** Stock x precio de costo; en productos con variantes usa el precio de cada variante */
+  stockCostValue: number;
+  /** Stock x precio de venta; en productos con variantes usa el precio de cada variante */
+  stockSaleValue: number;
   statusText: string;
   statusColor: string;
   is_active: boolean;
@@ -26,6 +33,8 @@ export interface ProductRow {
   barcode?: string | null;
   variantSkus?: string[];
   variantBarcodes?: string[];
+  /** URL de la foto de portada, si tiene */
+  coverUrl?: string | null;
 }
 
 export default function InventoryPage() {
@@ -46,16 +55,57 @@ export default function InventoryPage() {
     // Edición Pop-up
     const [editingProduct, setEditingProduct] = useState<ProductRow | null>(null);
 
+    // Catalogo PDF: necesita la respuesta completa (variantes, atributos, fotos)
+    const [rawProducts, setRawProducts] = useState<RawProduct[]>([]);
+    const [showCatalog, setShowCatalog] = useState(false);
+    const [sheetLoadingId, setSheetLoadingId] = useState<string | null>(null);
+
+    // Las fotos se guardan al instante, asi que al cerrar sin "Guardar" igual se refresca
+    const closeEdit = () => {
+        setEditingProduct(null);
+        fetchProducts();
+    };
+
+    const handleSheet = async (row: ProductRow) => {
+        const raw = rawProducts.find(p => p.id === row.id);
+        if (!raw) return;
+        setSheetLoadingId(row.id);
+        try {
+            const info = await api.get("/companies/receipt-info").then(r => r.data).catch(() => ({}));
+            await generateProductSheetPdf(raw, info);
+        } catch (e: any) {
+            toast.error(e.message || "No se pudo generar la ficha");
+        } finally {
+            setSheetLoadingId(null);
+        }
+    };
+
     // Fetch Central
     const fetchProducts = async () => {
         setIsLoading(true);
         try {
             const res = await api.get("/products");
+            setRawProducts(res.data);
             
             const mapped = res.data.map((p: any) => {
                 const currentStock = p.has_variants
                     ? (p.product_variants ?? []).flatMap((v: any) => v.stock ?? []).reduce((sum: number, s: any) => sum + Number(s.quantity), 0)
                     : p.stock && p.stock.length > 0 ? Number(p.stock[0].quantity) : 0;
+
+                // Valor del stock a costo y a precio de venta. Las variantes
+                // pueden tener precios propios, asi que se valoran una por una.
+                let stockCostValue = 0;
+                let stockSaleValue = 0;
+                if (p.has_variants) {
+                    for (const v of p.product_variants ?? []) {
+                        const qty = (v.stock ?? []).reduce((sum: number, s: any) => sum + Number(s.quantity), 0);
+                        stockCostValue += qty * Number(v.cost_price ?? p.cost_price ?? 0);
+                        stockSaleValue += qty * Number(v.sale_price ?? p.sale_price ?? 0);
+                    }
+                } else {
+                    stockCostValue = currentStock * Number(p.cost_price ?? 0);
+                    stockSaleValue = currentStock * Number(p.sale_price ?? 0);
+                }
                 
                 let statusText = "Activo";
                 let statusColor = "bg-emerald-500/20 text-emerald-400 border-emerald-500/20";
@@ -78,6 +128,8 @@ export default function InventoryPage() {
                   cost_price: p.cost_price,
                   sale_price: p.sale_price,
                   stockCount: currentStock,
+                  stockCostValue,
+                  stockSaleValue,
                   statusText,
                   statusColor,
                   is_active: p.is_active,
@@ -90,6 +142,8 @@ export default function InventoryPage() {
                   barcode: p.barcode ?? null,
                   variantSkus: (p.product_variants ?? []).map((v: any) => v.sku).filter(Boolean),
                   variantBarcodes: (p.product_variants ?? []).map((v: any) => v.barcode).filter(Boolean),
+                  // El backend ya las ordena con la portada primero
+                  coverUrl: p.product_images?.[0]?.url ?? null,
                 };
             });
             setAllProducts(mapped);
@@ -173,6 +227,7 @@ export default function InventoryPage() {
                    setFilterCategory={setFilterCategory}
                    categories={categories}
                    canCreate={canCreateProduct}
+                   onCatalog={() => setShowCatalog(true)}
                 />
 
                 {/* Tabla */}
@@ -181,20 +236,31 @@ export default function InventoryPage() {
                    isLoading={isLoading} 
                    onRefresh={fetchProducts}
                    onEdit={(p) => setEditingProduct(p)}
+                   onSheet={handleSheet}
+                   sheetLoadingId={sheetLoadingId}
                    selectedIds={selectedIds}
                    setSelectedIds={setSelectedIds}
                 />
 
             </div>
 
+            {showCatalog && (
+                <CatalogModal
+                    products={rawProducts}
+                    categories={categories}
+                    initialCategory={filterCategory}
+                    onClose={() => setShowCatalog(false)}
+                />
+            )}
+
             {/* Modal de Edición Glassmorphism */}
             {editingProduct && (
                 <div className="fixed inset-0 z-50 flex justify-center items-center p-4">
-                    <div className="absolute inset-0 bg-app-bg backdrop-blur-sm" onClick={() => setEditingProduct(null)}></div>
+                    <div className="absolute inset-0 bg-app-bg backdrop-blur-sm" onClick={closeEdit}></div>
                     <div className="relative w-full max-w-4xl bg-app-bg rounded-2xl shadow-2xl border border-app-border max-h-[90vh] overflow-y-auto">
                         <div className="sticky top-0 z-10 flex justify-between items-center p-4 bg-app-bg/90 backdrop-blur border-b border-app-border">
                             <h2 className="text-xl font-bold text-app-text">Editar Producto</h2>
-                            <button onClick={() => setEditingProduct(null)} className="p-2 text-app-text-muted hover:text-app-text bg-app-card rounded-lg transition-colors">
+                            <button onClick={closeEdit} className="p-2 text-app-text-muted hover:text-app-text bg-app-card rounded-lg transition-colors">
                                 <X size={20} />
                             </button>
                         </div>
@@ -205,7 +271,7 @@ export default function InventoryPage() {
                                     fetchProducts();
                                     setEditingProduct(null);
                                 }}
-                                onCancel={() => setEditingProduct(null)}
+                                onCancel={closeEdit}
                             />
                         </div>
                     </div>
