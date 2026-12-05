@@ -164,6 +164,7 @@ export default function SalesHistoryPage() {
             TRANSFER: 'Transferencia',
             CREDIT: 'Crédito',
             MIXED: 'Mixto',
+            STORE_CREDIT: 'Saldo a favor',
         };
         return dictionary[method] || method;
     };

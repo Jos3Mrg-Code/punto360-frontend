@@ -3,7 +3,7 @@ import { api } from "../api/axios";
 import {
   ArrowLeftRight, Search, ChevronDown, CheckCircle2,
   Loader2, ArrowRight, Clock, User, RefreshCw,
-  Banknote, CreditCard, Building2, DollarSign, Package
+  Banknote, CreditCard, Building2, DollarSign, Package, PiggyBank, X, UserPlus
 } from "lucide-react";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -17,8 +17,10 @@ interface ExchangeRecord {
   newProduct: { name: string; sku: string } | null;
   newVariant: { label: string; sku: string } | null;
   cashier: { name: string } | null;
+  customer: { name: string } | null;
   returned_price: number; new_price: number;
 }
+interface CustomerOption { id: string; name: string; phone?: string | null; storeCredit: number; }
 
 const cop = (v: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", minimumFractionDigits: 0 }).format(v);
 const fDate = (d: string) => new Date(d).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -142,6 +144,70 @@ function ProductSelector({
   );
 }
 
+// ── Selector de cliente (saldo a favor) ───────────────────────────────────────
+function CustomerPicker({
+  customers, value, onSelect, onCreate,
+}: {
+  customers: CustomerOption[];
+  value: CustomerOption | null;
+  onSelect: (c: CustomerOption | null) => void;
+  onCreate: (name: string) => Promise<void>;
+}) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  if (value) {
+    return (
+      <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2.5">
+        <div>
+          <p className="text-sm font-black text-emerald-400">{value.name}</p>
+          <p className="text-[10px] text-app-text-muted font-bold">Saldo a favor actual: {cop(value.storeCredit)}</p>
+        </div>
+        <button onClick={() => onSelect(null)} className="text-app-text-muted hover:text-rose-400"><X size={16} /></button>
+      </div>
+    );
+  }
+
+  const term = q.trim().toLowerCase();
+  const matches = customers.filter(c => !term || c.name.toLowerCase().includes(term) || (c.phone ?? "").includes(term)).slice(0, 6);
+  const exact = customers.some(c => c.name.trim().toLowerCase() === term);
+
+  return (
+    <div className="relative">
+      <div className="flex items-center gap-2 bg-app-bg border border-app-border rounded-xl px-3 py-2.5">
+        <Search size={14} className="text-app-text-muted shrink-0" />
+        <input value={q} onChange={e => { setQ(e.target.value); setOpen(true); }}
+          onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+          placeholder="Buscar o crear cliente..."
+          className="bg-transparent text-sm text-app-text flex-1 focus:outline-none placeholder:text-app-text-muted" />
+      </div>
+      {open && (
+        <div className="absolute z-20 left-0 right-0 mt-1 bg-app-card border border-app-border rounded-xl shadow-2xl overflow-hidden max-h-56 overflow-y-auto">
+          {matches.map(c => (
+            <button key={c.id} onMouseDown={() => { onSelect(c); setQ(""); setOpen(false); }}
+              className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-app-accent/10 border-b border-app-border last:border-0 text-left">
+              <div>
+                <p className="text-sm font-bold text-app-text">{c.name}</p>
+                {c.phone && <p className="text-[10px] text-app-text-muted">{c.phone}</p>}
+              </div>
+              {c.storeCredit > 0 && <span className="text-xs font-black text-emerald-400">{cop(c.storeCredit)}</span>}
+            </button>
+          ))}
+          {term && !exact && (
+            <button disabled={creating}
+              onMouseDown={async () => { setCreating(true); try { await onCreate(q.trim()); setQ(""); setOpen(false); } finally { setCreating(false); } }}
+              className="w-full flex items-center gap-2 px-3 py-2.5 hover:bg-app-accent/10 text-left text-sm font-bold text-app-accent">
+              {creating ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />} Crear cliente "{q.trim()}"
+            </button>
+          )}
+          {!term && matches.length === 0 && <p className="px-3 py-3 text-xs text-app-text-muted text-center">No hay clientes registrados</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function ExchangesPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -165,10 +231,30 @@ export default function ExchangesPage() {
 
   const [payMethod, setPayMethod] = useState("CASH");
   const [notes, setNotes] = useState("");
+  const [customers, setCustomers] = useState<CustomerOption[]>([]);
+  const [customer, setCustomer] = useState<CustomerOption | null>(null);
+
+  const fetchCustomers = () =>
+    api.get("/customers")
+      .then(res => setCustomers(res.data.map((c: { id: string; name: string; phone?: string | null; storeCredit?: number }) => ({ id: c.id, name: c.name, phone: c.phone, storeCredit: Number(c.storeCredit ?? 0) }))))
+      .catch(console.error);
+
+  const createCustomer = async (name: string) => {
+    try {
+      const res = await api.post("/customers", { name });
+      const c = { id: res.data.id, name: res.data.name, phone: res.data.phone, storeCredit: 0 };
+      setCustomers(prev => [...prev, c].sort((a, b) => a.name.localeCompare(b.name)));
+      setCustomer(c);
+    } catch (e) {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      alert(msg ?? "No se pudo crear el cliente");
+    }
+  };
 
   useEffect(() => {
     api.get("/products").then(res => setProducts(res.data)).catch(console.error);
     fetchHistory();
+    fetchCustomers();
   }, []);
 
   const fetchHistory = () => {
@@ -195,8 +281,13 @@ export default function ExchangesPage() {
     (isRefundOnly ||
       (newProduct && (!newProduct.has_variants || newVariant) && newPriceNum > 0));
 
+  // Saldo a favor: si la tienda debe dinero se abona; si el cliente debe, se paga con su saldo
+  const usesStoreCredit = difference !== 0 && payMethod === 'STORE_CREDIT';
+  const storeCreditShort = usesStoreCredit && difference > 0 && customer ? customer.storeCredit < difference : false;
+  const canConfirm = !!canSubmit && (!usesStoreCredit || (!!customer && !storeCreditShort));
+
   const handleSubmit = async () => {
-    if (!canSubmit) return;
+    if (!canConfirm) return;
     if (!isRefundOnly && !newProduct) return;
     setIsSaving(true);
     try {
@@ -212,6 +303,7 @@ export default function ExchangesPage() {
         newQuantity: isRefundOnly ? undefined : 1,
         newPrice: isRefundOnly ? undefined : newPriceNum,
         paymentMethod: difference !== 0 ? payMethod : null,
+        customerId: usesStoreCredit ? customer?.id : undefined,
         notes: notes || null,
       });
       // Reset
@@ -219,8 +311,11 @@ export default function ExchangesPage() {
       setRetProduct(null); setRetVariant(null); setRetPrice("");
       setIsRefundOnly(false);
       setNewProduct(null); setNewVariant(null); setNewPrice("");
-      setNotes(""); setPayMethod("CASH");
-      setSuccessMsg(isRefundOnly ? "Devolución registrada correctamente" : "Cambio registrado correctamente");
+      setNotes(""); setPayMethod("CASH"); setCustomer(null);
+      setSuccessMsg(usesStoreCredit && difference < 0
+        ? `Se abonaron ${cop(-difference)} como saldo a favor de ${customer?.name}`
+        : isRefundOnly ? "Devolución registrada correctamente" : "Cambio registrado correctamente");
+      if (usesStoreCredit) fetchCustomers();
       setTimeout(() => setSuccessMsg(""), 4000);
       fetchHistory();
     } catch (e: any) {
@@ -290,8 +385,13 @@ export default function ExchangesPage() {
                             {e.newVariant && <p className="text-[10px] text-emerald-400/60">{e.newVariant.label}</p>}
                             <p className="text-[10px] text-app-text-muted">{cop(Number(e.new_price))}</p>
                           </>
+                        ) : e.payment_method === 'STORE_CREDIT' ? (
+                          <p className="text-xs text-emerald-400 font-bold truncate">🐷 Saldo a favor</p>
                         ) : (
                           <p className="text-xs text-sky-400 font-bold truncate">💰 Reembolso en dinero</p>
+                        )}
+                        {e.payment_method === 'STORE_CREDIT' && e.customer && (
+                          <p className="text-[10px] text-emerald-400/70 truncate">{e.newProduct ? 'Saldo · ' : ''}{e.customer.name}</p>
                         )}
                       </div>
                     </div>
@@ -389,7 +489,7 @@ export default function ExchangesPage() {
               <div className="rounded-xl p-4 border border-sky-500/30 bg-sky-500/10 flex items-center gap-3">
                 <DollarSign size={20} className="text-sky-400 shrink-0" />
                 <div>
-                  <p className="text-xs font-black uppercase text-sky-400 tracking-wider">Se reembolsará al cliente</p>
+                  <p className="text-xs font-black uppercase text-sky-400 tracking-wider">{payMethod === 'STORE_CREDIT' ? 'Quedará como saldo a favor' : 'Se reembolsará al cliente'}</p>
                   <p className="text-lg font-black text-app-text">{cop(retPriceNum)}</p>
                   <p className="text-[10px] text-app-text-muted mt-0.5">Sin producto nuevo — el stock devuelto se reingresa igual</p>
                 </div>
@@ -436,7 +536,9 @@ export default function ExchangesPage() {
                 <ArrowLeftRight size={20} className={difference > 0 ? 'text-emerald-400' : difference < 0 ? 'text-rose-400' : 'text-app-text-muted'} />
                 <div>
                   <p className="text-xs font-black uppercase text-app-text-muted tracking-wider">
-                    {isRefundOnly
+                    {usesStoreCredit
+                      ? (difference < 0 ? 'Se abona como saldo a favor' : 'Se paga con el saldo a favor')
+                      : isRefundOnly
                       ? 'La tienda devuelve el dinero'
                       : (difference > 0 ? 'El cliente paga la diferencia' : difference < 0 ? 'La tienda devuelve la diferencia' : 'Cambio parejo — sin diferencia')}
                   </p>
@@ -457,14 +559,30 @@ export default function ExchangesPage() {
                 <p className="text-[11px] font-black uppercase text-app-text-muted tracking-wider mb-2">
                   {isRefundOnly ? 'Método de devolución del dinero' : (difference > 0 ? 'Método de pago del cliente' : 'Método de devolución')}
                 </p>
-                <div className="flex gap-2">
-                  {[{ k: 'CASH', label: 'Efectivo', icon: <Banknote size={14} /> }, { k: 'CARD', label: 'Tarjeta', icon: <CreditCard size={14} /> }, { k: 'TRANSFER', label: 'Transferencia', icon: <Building2 size={14} /> }].map(m => (
+                <div className="flex flex-wrap gap-2">
+                  {[{ k: 'CASH', label: 'Efectivo', icon: <Banknote size={14} /> }, { k: 'CARD', label: 'Tarjeta', icon: <CreditCard size={14} /> }, { k: 'TRANSFER', label: 'Transferencia', icon: <Building2 size={14} /> }, { k: 'STORE_CREDIT', label: difference < 0 ? 'Dejar saldo a favor' : 'Usar saldo a favor', icon: <PiggyBank size={14} /> }].map(m => (
                     <button key={m.k} onClick={() => setPayMethod(m.k)}
                       className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-sm font-bold transition-all ${payMethod === m.k ? 'bg-app-accent/20 border-app-accent text-app-accent' : 'bg-app-bg border-app-border text-app-text-muted hover:text-app-text'}`}>
                       {m.icon} {m.label}
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Cliente del saldo a favor */}
+            {usesStoreCredit && (
+              <div>
+                <p className="text-[11px] font-black uppercase text-app-text-muted tracking-wider mb-2">
+                  {difference < 0 ? 'Cliente al que se le abona el saldo' : 'Cliente que paga con su saldo'}
+                </p>
+                <CustomerPicker customers={customers} value={customer} onSelect={setCustomer} onCreate={createCustomer} />
+                {customer && difference < 0 && (
+                  <p className="text-[11px] text-emerald-400 mt-2">Quedará con {cop(customer.storeCredit - difference)} de saldo a favor.</p>
+                )}
+                {storeCreditShort && customer && (
+                  <p className="text-[11px] text-rose-400 mt-2">El saldo de {customer.name} ({cop(customer.storeCredit)}) no alcanza para la diferencia.</p>
+                )}
               </div>
             )}
 
@@ -477,7 +595,7 @@ export default function ExchangesPage() {
               />
             </div>
 
-            <button onClick={handleSubmit} disabled={isSaving}
+            <button onClick={handleSubmit} disabled={isSaving || !canConfirm}
               className="w-full py-3 bg-app-accent text-white font-black rounded-xl hover:opacity-90 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
               {isSaving ? <Loader2 size={18} className="animate-spin" /> : <CheckCircle2 size={18} />}
               {isSaving ? "Registrando..." : (isRefundOnly ? "Confirmar Devolución" : "Confirmar Cambio")}

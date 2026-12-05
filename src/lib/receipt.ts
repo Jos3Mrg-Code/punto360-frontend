@@ -46,6 +46,7 @@ const PAY_LABEL: Record<string, string> = {
   TRANSFER: 'Transferencia',
   CREDIT: 'Crédito',
   MIXED: 'Mixto',
+  STORE_CREDIT: 'Saldo a favor',
 };
 
 const SALE_TYPE_LABEL: Record<string, string> = {

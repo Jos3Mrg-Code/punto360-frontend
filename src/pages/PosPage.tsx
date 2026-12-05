@@ -3,7 +3,7 @@ import { scannerNormalize } from "../utils/scannerFix";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { printReceipt, formatSaleNumber, getPaperWidth, PAPER_WIDTH_KEY, type ReceiptHeader } from "../lib/receipt";
-import { ShoppingCart, Search, CreditCard, Banknote, Building2, Plus, Minus, Trash2, CheckCircle2, Loader2, AlertTriangle, TrendingUp, Receipt, Wallet, UserCheck, X, Pause, Clock, Layers, ScanLine, SplitSquareHorizontal } from "lucide-react";
+import { ShoppingCart, Search, CreditCard, Banknote, Building2, Plus, Minus, Trash2, CheckCircle2, Loader2, AlertTriangle, TrendingUp, Receipt, Wallet, UserCheck, X, Pause, Clock, Layers, ScanLine, SplitSquareHorizontal, PiggyBank } from "lucide-react";
 import { api } from "../api/axios";
 import { useAuth } from "../auth/AuthContext";
 import BarcodeScannerModal from "../components/ui/BarcodeScannerModal";
@@ -41,6 +41,8 @@ interface CustomerOption {
   phone?: string;
   balance: number;
   credit_limit?: number;
+  /** Saldo a favor (devoluciones que el cliente dejó en la tienda) */
+  storeCredit: number;
 }
 
 interface ShiftStats {
@@ -71,7 +73,9 @@ export default function PosPage() {
   const [products, setProducts] = useState<ProductRow[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "CREDIT" | "MIXED">("CASH");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "CREDIT" | "MIXED" | "STORE_CREDIT">("CASH");
+  // Pago con saldo a favor: lo que el saldo no cubra se paga con este método
+  const [remainderMethod, setRemainderMethod] = useState<"CASH" | "CARD" | "TRANSFER">("CASH");
   const [splitAmounts, setSplitAmounts] = useState<{ CASH: string; CARD: string; TRANSFER: string }>({ CASH: "", CARD: "", TRANSFER: "" });
   const [customerSearch, setCustomerSearch] = useState("");
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
@@ -170,6 +174,7 @@ export default function PosPage() {
         phone: c.phone,
         balance: Number(c.balance ?? 0),
         credit_limit: c.credit_limit ? Number(c.credit_limit) : undefined,
+        storeCredit: Number(c.storeCredit ?? 0),
       })));
     } catch { /* silencioso */ }
   };
@@ -437,6 +442,15 @@ export default function PosPage() {
   const splitSum = useMemo(() => splitEntries.reduce((s, p) => s + p.amount, 0), [splitEntries]);
   const splitValid = paymentMethod === 'MIXED' && splitEntries.length >= 2 && Math.abs(splitSum - cartTotal) < 1;
 
+  // Saldo a favor: se usa hasta cubrir el total; el resto se cobra con otro método
+  const creditApplied = paymentMethod === 'STORE_CREDIT' && selectedCustomer
+    ? Math.min(Math.max(selectedCustomer.storeCredit, 0), cartTotal) : 0;
+  const creditRemainder = Math.max(cartTotal - creditApplied, 0);
+  const storeCreditValid = paymentMethod === 'STORE_CREDIT' && !!selectedCustomer && creditApplied > 0;
+  const storeCreditPayments = creditRemainder > 0
+    ? [{ method: 'STORE_CREDIT', amount: creditApplied }, { method: remainderMethod, amount: creditRemainder }]
+    : undefined;
+
   const handleCheckout = async () => {
     if (cart.length === 0) return;
     if (paymentMethod === 'CREDIT' && !selectedCustomer) {
@@ -447,6 +461,14 @@ export default function PosPage() {
       toast.warning("La suma de los métodos de pago debe ser igual al total.");
       return;
     }
+    if (paymentMethod === 'STORE_CREDIT' && !storeCreditValid) {
+      toast.warning("Selecciona un cliente con saldo a favor.");
+      return;
+    }
+    // Con saldo parcial la venta se registra como pago mixto: saldo + resto
+    const sentMethod = paymentMethod === 'STORE_CREDIT' && storeCreditPayments ? 'MIXED' : paymentMethod;
+    const sentPayments = paymentMethod === 'MIXED' ? splitEntries
+      : paymentMethod === 'STORE_CREDIT' ? storeCreditPayments : undefined;
     setIsProcessing(true);
     try {
       const payload: any = {
@@ -457,12 +479,12 @@ export default function PosPage() {
           price: c.customPrice,
         })),
         total: cartTotal,
-        paymentMethod,
+        paymentMethod: sentMethod,
       };
-      if (paymentMethod === 'MIXED') {
-        payload.payments = splitEntries;
+      if (sentPayments) {
+        payload.payments = sentPayments;
       }
-      if (paymentMethod === 'CREDIT' && selectedCustomer) {
+      if ((paymentMethod === 'CREDIT' || paymentMethod === 'STORE_CREDIT') && selectedCustomer) {
         payload.customerId = selectedCustomer.id;
       }
       if (user?.saleTypeEnabled) {
@@ -475,8 +497,8 @@ export default function PosPage() {
         total: cartTotal,
         change,
         cashReceived: isNaN(received) ? undefined : received,
-        paymentMethod,
-        payments: paymentMethod === 'MIXED' ? splitEntries : undefined,
+        paymentMethod: sentMethod,
+        payments: sentPayments,
         customerName: selectedCustomer?.name,
         // Consecutivo y fecha vienen del backend: la factura debe reflejar
         // el momento de la venta, no el de la impresión
@@ -489,8 +511,10 @@ export default function PosPage() {
       setSplitAmounts({ CASH: "", CARD: "", TRANSFER: "" });
       setSelectedCustomer(null);
       setCustomerSearch("");
+      setRemainderMethod("CASH");
       fetchProducts();
       fetchShiftStats();
+      if (paymentMethod === 'STORE_CREDIT') fetchCustomers();
     } catch (error: any) {
       const msg = error.response?.data?.message || "Error al procesar la venta.";
       // El stock mostrado puede estar desactualizado (otra venta lo cambió mientras
@@ -711,9 +735,10 @@ export default function PosPage() {
                 { key: "TRANSFER", label: "Transf.",  icon: <Building2 size={14} /> },
                 { key: "CREDIT",   label: "Crédito",  icon: <UserCheck size={14} /> },
                 { key: "MIXED",    label: "Mixto",    icon: <SplitSquareHorizontal size={14} /> },
+                { key: "STORE_CREDIT", label: "Saldo", icon: <PiggyBank size={14} /> },
               ] as const).map(m => (
                 <button key={m.key}
-                  onClick={() => { setPaymentMethod(m.key); setSelectedCustomer(null); setCustomerSearch(""); setSplitAmounts({ CASH: "", CARD: "", TRANSFER: "" }); }}
+                  onClick={() => { setPaymentMethod(m.key); setSelectedCustomer(null); setCustomerSearch(""); setSplitAmounts({ CASH: "", CARD: "", TRANSFER: "" }); setRemainderMethod("CASH"); if (m.key === 'STORE_CREDIT') fetchCustomers(); }}
                   className={`flex flex-col items-center px-3 py-2 rounded-lg transition-all ${paymentMethod === m.key ? 'bg-app-accent text-white shadow-lg shadow-app-accent/20 scale-105' : 'text-app-text-muted hover:bg-app-accent/10'}`}>
                   {m.icon}
                   <span className="text-[9px] font-black uppercase tracking-tighter mt-1">{m.label}</span>
@@ -729,17 +754,24 @@ export default function PosPage() {
               </div>
             )}
 
-            {/* Cliente (crédito) */}
-            {paymentMethod === 'CREDIT' && (
+            {/* Cliente (crédito o saldo a favor) */}
+            {(paymentMethod === 'CREDIT' || paymentMethod === 'STORE_CREDIT') && (
               <div className="relative flex-1 min-w-48 animate-in slide-in-from-left-2 duration-200">
                 {selectedCustomer ? (
                   <div className="flex items-center justify-between bg-app-accent/10 border border-app-accent/30 rounded-xl px-3 py-2">
                     <div className="flex flex-col">
                       <span className="text-app-accent font-black text-sm">{selectedCustomer.name}</span>
+                      {paymentMethod === 'STORE_CREDIT' ? (
+                      <span className="text-[10px] text-app-text-muted font-bold">
+                        Saldo a favor: <span className={selectedCustomer.storeCredit > 0 ? 'text-emerald-400' : 'text-rose-400'}>${selectedCustomer.storeCredit.toLocaleString()}</span>
+                        {creditApplied > 0 && selectedCustomer.storeCredit > creditApplied && <span className="ml-2 opacity-60">· le quedan ${(selectedCustomer.storeCredit - creditApplied).toLocaleString()}</span>}
+                      </span>
+                      ) : (
                       <span className="text-[10px] text-app-text-muted font-bold">
                         Saldo: <span className={selectedCustomer.balance > 0 ? 'text-rose-400' : 'text-emerald-400'}>${selectedCustomer.balance.toLocaleString()}</span>
                         {selectedCustomer.credit_limit !== undefined && <span className="ml-2 opacity-60">/ Límite: ${selectedCustomer.credit_limit.toLocaleString()}</span>}
                       </span>
+                      )}
                     </div>
                     <button onClick={() => { setSelectedCustomer(null); setCustomerSearch(""); }} className="text-app-text-muted hover:text-rose-400 transition-colors ml-2"><X size={16} /></button>
                   </div>
@@ -757,21 +789,50 @@ export default function PosPage() {
                     </div>
                     {showCustomerDropdown && (
                       <div className="absolute bottom-full left-0 right-0 mb-1 bg-app-card border border-app-border rounded-xl shadow-2xl overflow-hidden z-20 max-h-48 overflow-y-auto">
-                        {customers.filter(c => !customerSearch || c.name.toLowerCase().includes(customerSearch.toLowerCase()) || (c.phone && c.phone.includes(customerSearch))).slice(0, 6).map(c => (
+                        {customers.filter(c => (paymentMethod !== 'STORE_CREDIT' || c.storeCredit > 0) && (!customerSearch || c.name.toLowerCase().includes(customerSearch.toLowerCase()) || (c.phone && c.phone.includes(customerSearch)))).slice(0, 6).map(c => (
                           <button key={c.id} onMouseDown={() => { setSelectedCustomer(c); setCustomerSearch(""); setShowCustomerDropdown(false); }}
                             className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-app-accent/10 transition-colors border-b border-app-border last:border-0 text-left">
                             <div className="flex flex-col">
                               <span className="text-app-text font-bold text-sm">{c.name}</span>
                               {c.phone && <span className="text-app-text-muted text-[10px]">{c.phone}</span>}
                             </div>
-                            {c.balance > 0 && <span className="text-rose-400 font-black text-xs">${c.balance.toLocaleString()}</span>}
+                            {paymentMethod === 'STORE_CREDIT'
+                              ? <span className="text-emerald-400 font-black text-xs">${c.storeCredit.toLocaleString()}</span>
+                              : c.balance > 0 && <span className="text-rose-400 font-black text-xs">${c.balance.toLocaleString()}</span>}
                           </button>
                         ))}
-                        {customers.filter(c => !customerSearch || c.name.toLowerCase().includes(customerSearch.toLowerCase())).length === 0 && (
-                          <div className="px-3 py-3 text-app-text-muted text-xs text-center">Sin resultados</div>
+                        {customers.filter(c => (paymentMethod !== 'STORE_CREDIT' || c.storeCredit > 0) && (!customerSearch || c.name.toLowerCase().includes(customerSearch.toLowerCase()))).length === 0 && (
+                          <div className="px-3 py-3 text-app-text-muted text-xs text-center">{paymentMethod === 'STORE_CREDIT' ? 'Ningún cliente con saldo a favor' : 'Sin resultados'}</div>
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Saldo a favor: lo que se descuenta y con qué se paga el resto */}
+            {paymentMethod === 'STORE_CREDIT' && selectedCustomer && cartTotal > 0 && (
+              <div className="flex items-end gap-2 shrink-0 animate-in slide-in-from-left-2 duration-200">
+                <div className="bg-emerald-500/10 px-3 py-1.5 rounded-xl border border-emerald-500/20">
+                  <div className="text-[9px] font-black text-emerald-500 uppercase tracking-widest">Usa de saldo</div>
+                  <div className="text-sm font-black text-emerald-500">${creditApplied.toLocaleString()}</div>
+                </div>
+                {creditRemainder > 0 && (
+                  <div>
+                    <div className="text-[9px] font-black text-app-text-muted uppercase tracking-widest mb-1">Resto ${creditRemainder.toLocaleString()} en</div>
+                    <div className="flex gap-1 bg-app-bg p-1 rounded-lg border border-app-border">
+                      {([
+                        { key: "CASH" as const, label: "Efvo.", icon: <Banknote size={12} /> },
+                        { key: "CARD" as const, label: "Tarj.", icon: <CreditCard size={12} /> },
+                        { key: "TRANSFER" as const, label: "Transf.", icon: <Building2 size={12} /> },
+                      ]).map(m => (
+                        <button key={m.key} onClick={() => setRemainderMethod(m.key)}
+                          className={`flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-black uppercase transition-all ${remainderMethod === m.key ? 'bg-app-accent text-white' : 'text-app-text-muted hover:text-app-text'}`}>
+                          {m.icon}{m.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -837,8 +898,8 @@ export default function PosPage() {
                 <div className="text-3xl font-black text-app-text">${cartTotal.toLocaleString()}</div>
               </div>
               <button onClick={handleCheckout}
-                disabled={cart.length === 0 || isProcessing || (paymentMethod === 'CASH' && (parseFloat(cashReceived) < cartTotal || !cashReceived)) || (paymentMethod === 'CREDIT' && !selectedCustomer) || (paymentMethod === 'MIXED' && !splitValid)}
-                className={`px-8 py-4 rounded-xl font-black uppercase tracking-[0.2em] flex items-center gap-2 transition-all shadow-xl text-base ${cart.length === 0 || (paymentMethod === 'CASH' && parseFloat(cashReceived) < cartTotal) || (paymentMethod === 'CREDIT' && !selectedCustomer) || (paymentMethod === 'MIXED' && !splitValid) ? 'bg-app-accent/5 text-app-text-muted cursor-not-allowed border border-app-border' : 'bg-app-accent hover:bg-app-accent-hover text-white shadow-app-accent/40 active:scale-95'}`}>
+                disabled={cart.length === 0 || isProcessing || (paymentMethod === 'CASH' && (parseFloat(cashReceived) < cartTotal || !cashReceived)) || (paymentMethod === 'CREDIT' && !selectedCustomer) || (paymentMethod === 'MIXED' && !splitValid) || (paymentMethod === 'STORE_CREDIT' && !storeCreditValid)}
+                className={`px-8 py-4 rounded-xl font-black uppercase tracking-[0.2em] flex items-center gap-2 transition-all shadow-xl text-base ${cart.length === 0 || (paymentMethod === 'CASH' && parseFloat(cashReceived) < cartTotal) || (paymentMethod === 'CREDIT' && !selectedCustomer) || (paymentMethod === 'MIXED' && !splitValid) || (paymentMethod === 'STORE_CREDIT' && !storeCreditValid) ? 'bg-app-accent/5 text-app-text-muted cursor-not-allowed border border-app-border' : 'bg-app-accent hover:bg-app-accent-hover text-white shadow-app-accent/40 active:scale-95'}`}>
                 {isProcessing ? <Loader2 size={22} className="animate-spin" /> : <CheckCircle2 size={22} />}
                 {isProcessing ? "PROCESANDO..." : "COBRAR"}
               </button>

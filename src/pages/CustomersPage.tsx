@@ -4,7 +4,7 @@ import { api } from "../api/axios";
 import { useAuth } from "../auth/AuthContext";
 import {
     Users, Search, Plus, ChevronDown, ChevronUp, Phone, Mail,
-    CreditCard, Wallet, Receipt, Loader2, CheckCircle2, Edit2, X, History
+    CreditCard, Wallet, Receipt, Loader2, CheckCircle2, Edit2, X, History, PiggyBank
 } from "lucide-react";
 
 const cop = (v: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", minimumFractionDigits: 0 }).format(v);
@@ -13,6 +13,8 @@ interface Customer {
     id: string; name: string; phone?: string; email?: string;
     credit_limit?: number; notes?: string; created_at: string;
     totalCredit: number; totalPaid: number; balance: number;
+    /** Saldo a favor (devoluciones que el cliente dejó en la tienda) */
+    storeCredit: number;
     invoiceCount: number; lastActivity?: string;
 }
 interface Sale {
@@ -25,6 +27,10 @@ interface Sale {
 interface Payment {
     id: string; amount: string; payment_method: string; notes?: string;
     created_at: string; users?: { name: string };
+}
+interface StoreCreditMove {
+    id: string; type: "CREDIT" | "DEBIT"; amount: number; reason: string;
+    created_at: string; userName?: string | null;
 }
 interface GlobalPayment {
     id: string; amount: string; payment_method: string; notes?: string;
@@ -47,7 +53,7 @@ export default function CustomersPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [search, setSearch] = useState("");
     const [selectedId, setSelectedId] = useState<string | null>(null);
-    const [expandedSection, setExpandedSection] = useState<"invoices" | "payments">("invoices");
+    const [expandedSection, setExpandedSection] = useState<"invoices" | "payments" | "storeCredit">("invoices");
 
     // Historial global de abonos
     const [globalPayments, setGlobalPayments] = useState<GlobalPayment[]>([]);
@@ -57,6 +63,7 @@ export default function CustomersPage() {
 
     const [sales, setSales] = useState<Sale[]>([]);
     const [payments, setPayments] = useState<Payment[]>([]);
+    const [creditMoves, setCreditMoves] = useState<StoreCreditMove[]>([]);
     const [isLoadingDetail, setIsLoadingDetail] = useState(false);
 
     // Modal nuevo/editar cliente
@@ -99,19 +106,22 @@ export default function CustomersPage() {
     const fetchDetail = async (id: string) => {
         setIsLoadingDetail(true);
         try {
-            const [salesRes, paymentsRes] = await Promise.all([
+            const [salesRes, paymentsRes, creditRes] = await Promise.all([
                 api.get(`/customers/${id}/sales`),
                 api.get(`/customers/${id}/payments`),
+                api.get(`/customers/${id}/store-credits`).catch(() => ({ data: [] })),
             ]);
             setSales(salesRes.data);
             setPayments(paymentsRes.data);
-        } catch { setSales([]); setPayments([]); }
+            setCreditMoves(creditRes.data);
+        } catch { setSales([]); setPayments([]); setCreditMoves([]); }
         finally { setIsLoadingDetail(false); }
     };
 
     const selectCustomer = (id: string) => {
         if (selectedId === id) { setSelectedId(null); return; }
         setSelectedId(id);
+        setExpandedSection(prev => prev === "storeCredit" ? "invoices" : prev);
         fetchDetail(id);
     };
 
@@ -367,6 +377,11 @@ export default function CustomersPage() {
                                                 <p className="text-xs font-black text-rose-400">{cop(c.balance)}</p>
                                                 <p className="text-[9px] text-app-text-muted">pendiente</p>
                                             </>
+                                        ) : canViewBalance && c.storeCredit > 0 ? (
+                                            <>
+                                                <p className="text-xs font-black text-emerald-400">{cop(c.storeCredit)}</p>
+                                                <p className="text-[9px] text-app-text-muted">a favor</p>
+                                            </>
                                         ) : (
                                             <p className="text-[9px] text-app-text-muted">{c.invoiceCount} facturas</p>
                                         )}
@@ -428,6 +443,19 @@ export default function CustomersPage() {
                                     </div>
                                 )}
 
+                                {canViewBalance && (selected.storeCredit !== 0 || creditMoves.length > 0) && (
+                                    <div className="mt-3 flex items-center justify-between bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-4 py-3">
+                                        <div className="flex items-center gap-2">
+                                            <PiggyBank size={16} className="text-emerald-400" />
+                                            <div>
+                                                <p className="text-[9px] font-black uppercase text-app-text-muted tracking-widest">Saldo a favor</p>
+                                                <p className="text-[10px] text-app-text-muted">Se usa en el POS con el método "Saldo"</p>
+                                            </div>
+                                        </div>
+                                        <p className="text-lg font-black text-emerald-400">{cop(selected.storeCredit)}</p>
+                                    </div>
+                                )}
+
                                 {selected.credit_limit && canViewBalance && (
                                     <div className="mt-3 flex items-center gap-2 text-[11px] text-app-text-muted">
                                         <CreditCard size={12} />
@@ -461,6 +489,12 @@ export default function CustomersPage() {
                                         className={`flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-bold rounded-xl transition-all ${expandedSection === "payments" ? "bg-app-card text-emerald-400 shadow" : "text-app-text-muted hover:text-app-text"}`}>
                                         <Wallet size={14} /> Abonos ({payments.length})
                                     </button>
+                                    {creditMoves.length > 0 && (
+                                        <button onClick={() => setExpandedSection("storeCredit")}
+                                            className={`flex-1 flex items-center justify-center gap-2 py-2.5 text-sm font-bold rounded-xl transition-all ${expandedSection === "storeCredit" ? "bg-app-card text-emerald-400 shadow" : "text-app-text-muted hover:text-app-text"}`}>
+                                            <PiggyBank size={14} /> Saldo a favor ({creditMoves.length})
+                                        </button>
+                                    )}
                                 </div>
 
                                 <div className="flex-1 overflow-y-auto max-h-96 custom-scrollbar">
@@ -468,6 +502,23 @@ export default function CustomersPage() {
                                         <div className="flex justify-center items-center py-10 gap-2 text-app-text-muted">
                                             <Loader2 size={18} className="animate-spin" /> Cargando...
                                         </div>
+                                    ) : expandedSection === "storeCredit" ? (
+                                        creditMoves.map(m => (
+                                            <div key={m.id} className="px-5 py-4 border-b border-app-border last:border-0 flex items-center justify-between">
+                                                <div>
+                                                    <p className="text-xs font-bold text-app-text">
+                                                        {new Date(m.created_at).toLocaleDateString("es-CO", { dateStyle: "medium" })}
+                                                        <span className={`ml-2 text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${m.type === "CREDIT" ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-400"}`}>
+                                                            {m.type === "CREDIT" ? "Abono" : "Usado"}
+                                                        </span>
+                                                    </p>
+                                                    <p className="text-[10px] text-app-text-muted mt-0.5">{m.reason}{m.userName ? ` · ${m.userName}` : ""}</p>
+                                                </div>
+                                                <span className={`text-sm font-black ${m.type === "CREDIT" ? "text-emerald-400" : "text-amber-400"}`}>
+                                                    {m.type === "CREDIT" ? "+" : "−"}{cop(Number(m.amount))}
+                                                </span>
+                                            </div>
+                                        ))
                                     ) : expandedSection === "invoices" ? (
                                         sales.length === 0 ? (
                                             <div className="text-center py-10 text-app-text-muted text-xs opacity-40">Sin facturas al crédito.</div>

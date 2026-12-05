@@ -44,6 +44,7 @@ const paymentLabel: Record<string, string> = {
   CARD: "Tarjeta",
   TRANSFER: "Transferencia",
   MIXED: "Mixto",
+  STORE_CREDIT: "Saldo a favor",
 };
 
 export default function DashboardPage() {

@@ -54,7 +54,7 @@ export default function Sidebar({ isMobileOpen = false, onClose }: SidebarProps)
         { name: "Importar", path: "/importar-productos", icon: FileUp, show: canManageProviders },
         { name: "Etiquetas", path: "/etiquetas", icon: Tag, show: canManageProviders || isCajero },
         { name: "Historial", path: "/historial", icon: History, show: true },
-        { name: "Cambios", path: "/cambios", icon: ArrowLeftRight, show: true },
+        { name: "Cambios y devoluciones", path: "/cambios", icon: ArrowLeftRight, show: true },
         { name: "Consignaciones", path: "/consignaciones", icon: Handshake, show: true },
         { name: "Clientes", path: "/clientes", icon: Users, show: canManageCustomers || hasPermission('pos.access') },
         { name: "Cartera", path: "/cartera", icon: Briefcase, show: canManageCustomers },
