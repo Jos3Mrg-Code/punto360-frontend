@@ -183,7 +183,7 @@ function CustomerPicker({
           className="bg-transparent text-sm text-app-text flex-1 focus:outline-none placeholder:text-app-text-muted" />
       </div>
       {open && (
-        <div className="absolute z-20 left-0 right-0 mt-1 bg-app-card border border-app-border rounded-xl shadow-2xl overflow-hidden max-h-56 overflow-y-auto">
+        <div className="absolute z-20 left-0 right-0 mt-1 bg-app-bg border border-app-border rounded-xl shadow-2xl overflow-hidden max-h-56 overflow-y-auto">
           {matches.map(c => (
             <button key={c.id} onMouseDown={() => { onSelect(c); setQ(""); setOpen(false); }}
               className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-app-accent/10 border-b border-app-border last:border-0 text-left">

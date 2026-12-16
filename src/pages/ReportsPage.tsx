@@ -13,6 +13,7 @@ import {
   ResponsiveContainer, BarChart, Bar, Cell,
   PieChart as RePieChart, Pie, Legend
 } from 'recharts';
+import ProfitReport from "../components/reports/ProfitReport";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface FinancialSummary { totalRevenue: number; totalCost: number; grossProfit: number; profitMargin: number; transactionCount: number; averageTicket: number; }
@@ -33,7 +34,7 @@ const fmtAxis = (v: number) => {
   return `$${v}`;
 };
 
-type Tab = 'ventas' | 'productos' | 'clientes' | 'inventario';
+type Tab = 'ventas' | 'ganancias' | 'productos' | 'clientes' | 'inventario';
 
 const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const today = localDate(new Date());
@@ -102,6 +103,7 @@ export default function ReportsPage() {
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'ventas', label: 'Ventas', icon: <TrendingUp size={16} /> },
+    { id: 'ganancias', label: 'Ganancias', icon: <Wallet size={16} /> },
     { id: 'productos', label: 'Productos', icon: <ShoppingBag size={16} /> },
     { id: 'clientes', label: 'Clientes', icon: <Users size={16} /> },
     { id: 'inventario', label: 'Inventario', icon: <Package size={16} /> },
@@ -291,6 +293,9 @@ export default function ReportsPage() {
                 </div>
               </div>
             )}
+
+            {/* ── TAB GANANCIAS (por categoría, producto y variante) ── */}
+            {tab === 'ganancias' && <ProfitReport start={range.start} end={range.end} />}
 
             {/* ── TAB PRODUCTOS ── */}
             {tab === 'productos' && (
