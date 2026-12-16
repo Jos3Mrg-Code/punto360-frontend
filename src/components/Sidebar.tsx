@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { Package, LayoutDashboard, ShoppingCart, History, Factory, Layers, PackagePlus, Truck, Users, BarChart3, Archive, ChevronLeft, ChevronRight, Palette, X, Briefcase, FileUp, Tag, ArrowLeftRight, Handshake } from "lucide-react";
+import { Package, LayoutDashboard, ShoppingCart, History, Factory, Layers, PackagePlus, Truck, Users, BarChart3, Archive, ChevronLeft, ChevronRight, Palette, X, Briefcase, FileUp, Tag, ArrowLeftRight, Handshake, Boxes } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
 
@@ -58,6 +58,7 @@ export default function Sidebar({ isMobileOpen = false, onClose }: SidebarProps)
         { name: "Consignaciones", path: "/consignaciones", icon: Handshake, show: true },
         { name: "Clientes", path: "/clientes", icon: Users, show: canManageCustomers || hasPermission('pos.access') },
         { name: "Cartera", path: "/cartera", icon: Briefcase, show: canManageCustomers },
+        { name: "Suministros", path: "/suministros", icon: Boxes, show: canManageCustomers || hasPermission('cash.manage') },
         { name: "Arqueos", path: "/arqueos", icon: Archive, show: canViewReports },
         { name: "Reportes", path: "/reportes", icon: BarChart3, show: canViewReports },
         { name: "Usuarios", path: "/usuarios", icon: Users, show: canManageUsers },

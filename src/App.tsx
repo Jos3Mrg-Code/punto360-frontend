@@ -22,6 +22,7 @@ const UsersRolesPage           = lazy(() => import('./pages/UsersRolesPage'));
 const ReportsPage              = lazy(() => import('./pages/ReportsPage'));
 const CustomersPage            = lazy(() => import('./pages/CustomersPage'));
 const CarteraPage              = lazy(() => import('./pages/CarteraPage'));
+const SuppliesPage             = lazy(() => import('./pages/SuppliesPage'));
 const ImportProductsPage       = lazy(() => import('./pages/ImportProductsPage'));
 const LabelsPage               = lazy(() => import('./pages/LabelsPage'));
 const ExchangesPage            = lazy(() => import('./pages/ExchangesPage'));
@@ -64,6 +65,7 @@ function Prefetcher() {
       import('./pages/SuppliersPage');
       import('./pages/CustomersPage');
       import('./pages/CarteraPage');
+      import('./pages/SuppliesPage');
       import('./pages/SalesHistoryPage');
       import('./pages/ExchangesPage');
       import('./pages/ConsignmentsPage');
@@ -114,6 +116,7 @@ const AppRoutes = () => {
               <Route path="inventario" element={<InventoryPage />} />
               <Route path="clientes" element={<CustomersPage />} />
               <Route path="cartera" element={<CarteraPage />} />
+              <Route path="suministros" element={<SuppliesPage />} />
               <Route path="importar-productos" element={<ImportProductsPage />} />
               <Route path="etiquetas" element={<LabelsPage />} />
               <Route path="cambios" element={<ExchangesPage />} />
