@@ -5,6 +5,7 @@ import { toast } from "../../lib/toast";
 import { useAuth } from "../../auth/AuthContext";
 import { api } from "../../api/axios";
 import type { ProductRow } from "../../pages/InventoryPage";
+import { formatProductPrice } from "../../lib/variantPrice";
 
 interface InventoryTableProps {
   products: ProductRow[];
@@ -195,7 +196,7 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
                   <td className="px-6 py-4 font-black text-xs uppercase tracking-tight">
                     <div className="flex items-center gap-3"><Thumb url={p.coverUrl} size={36} /><span>{p.name}</span></div>
                   </td>
-                  {canViewFinancials && <td className="px-6 py-4 font-black">${Number(p.sale_price).toLocaleString()}</td>}
+                  {canViewFinancials && <td className="px-6 py-4 font-black whitespace-nowrap">{formatProductPrice(p.sale_price, p)}</td>}
                   <td className="px-6 py-4 text-center">
                     <span className="font-black text-base">{p.stockCount.toLocaleString()}</span>
                     {p.unit_type === 'WEIGHT' && <span className="text-[10px] text-app-text-muted ml-1 font-black uppercase">Kg</span>}
@@ -266,7 +267,7 @@ export default function InventoryTable({ products, isLoading, onRefresh, onEdit,
                             </div>
                         </div>
                         <div className="flex flex-col items-end">
-                            {canViewFinancials && <span className="font-black text-base text-app-text">${Number(p.sale_price).toLocaleString()}</span>}
+                            {canViewFinancials && <span className="font-black text-base text-app-text">{formatProductPrice(p.sale_price, p)}</span>}
                             <span className={`px-2 py-0.5 rounded-md text-[8px] font-black uppercase tracking-widest border ${p.statusColor} mt-1`}>
                               {p.statusText}
                             </span>

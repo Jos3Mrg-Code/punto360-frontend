@@ -9,6 +9,7 @@ import NewProductFields from "../components/products/NewProductFields";
 import CatalogModal from "../components/Inventory/CatalogModal";
 import { generateProductSheetPdf, type RawProduct } from "../lib/catalogPdf";
 import { toast } from "../lib/toast";
+import { variantPriceRange } from "../lib/variantPrice";
 
 export interface ProductRow {
   id: string;
@@ -35,6 +36,9 @@ export interface ProductRow {
   variantBarcodes?: string[];
   /** URL de la foto de portada, si tiene */
   coverUrl?: string | null;
+  /** Precio mínimo y máximo de las variantes activas (solo productos con variantes) */
+  priceMin?: number;
+  priceMax?: number;
 }
 
 export default function InventoryPage() {
@@ -138,6 +142,7 @@ export default function InventoryPage() {
                   category_name: p.categories?.name ?? "",
                   is_consignment: p.is_consignment ?? false,
                   has_variants: p.has_variants ?? false,
+                  ...variantPriceRange(p),
                   is_published: p.is_published ?? false,
                   barcode: p.barcode ?? null,
                   variantSkus: (p.product_variants ?? []).map((v: any) => v.sku).filter(Boolean),

@@ -9,6 +9,7 @@ import { useAuth } from "../auth/AuthContext";
 import BarcodeScannerModal from "../components/ui/BarcodeScannerModal";
 import CashPadModal from "../components/ui/CashPadModal";
 import type { ProductRow } from "./InventoryPage";
+import { formatProductPrice, variantPriceRange } from "../lib/variantPrice";
 
 interface VariantMapEntry {
   id: string; sku: string; sale_price: number;
@@ -206,7 +207,13 @@ export default function PosPage() {
       fetchProducts();
       fetchVariantMap();
     }, 120000);
-    return () => clearInterval(interval);
+    // Al volver a esta pestaña (p. ej. después de cambiar un precio en otra) se
+    // recarga enseguida, sin esperar el siguiente ciclo de 2 min.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") { fetchProducts(); fetchVariantMap(); }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
 
   const fetchProducts = async () => {
@@ -223,6 +230,7 @@ export default function PosPage() {
         is_active: p.is_active,
         is_consignment: p.is_consignment ?? false,
         has_variants: p.has_variants ?? false,
+        ...variantPriceRange(p),
       }));
       setProducts(mapped);
     } catch (error) {
@@ -249,30 +257,53 @@ export default function PosPage() {
     ));
     if (hasProductMatch) return;
 
-    // Check preloaded variant map first (O(1), no network)
+    const addScannedVariant = (parentProduct: ProductRow, v: { id: string; stock: number; price: number; label: string }) => {
+      if (v.stock === 0) { toast.error("Variante sin stock disponible"); return; }
+      setCart(prev => {
+        const existing = prev.find(i => i.variantId === v.id);
+        if (existing) {
+          if (existing.quantity >= v.stock) return prev;
+          return prev.map(i => i.variantId === v.id ? { ...i, quantity: i.quantity + 1 } : i);
+        }
+        return [...prev, { product: parentProduct, quantity: 1, customPrice: v.price, variantId: v.id, variantLabel: v.label }];
+      });
+    };
+
+    /** Consulta la variante al servidor: trae el precio y el stock vigentes. */
+    const fetchScanned = async () => {
+      const res = await api.get(`/products/scan/${encodeURIComponent(q)}`);
+      // Si type es 'product', data es el producto (solo se usa su id)
+      return res.data as { type: 'product' | 'variant'; data: VariantOption & { products: { id: string; name: string; unit_type: string } } };
+    };
+    const toEntry = (variant: VariantOption) => ({
+      id: variant.id,
+      stock: Number(variant.stock[0]?.quantity ?? 0),
+      price: Number(variant.sale_price),
+      label: variantLabel(variant),
+    });
+
+    // El mapa precargado solo dice que el código es una variante conocida. El precio
+    // se pide al servidor en el momento, porque pudo cambiar desde otro equipo después
+    // de cargar el mapa; si no hay red, se usa el del mapa para no frenar la venta.
     const mapped = variantMap.current[q] ?? variantMap.current[q.toUpperCase()];
     if (mapped) {
       const parentProduct = products.find(p => p.id === mapped.product_id);
       if (parentProduct) {
-        if (mapped.stock === 0) { toast.error("Variante sin stock disponible"); setSearchQuery(""); return; }
-        setCart(prev => {
-          const existing = prev.find(i => i.variantId === mapped.id);
-          if (existing) {
-            if (existing.quantity >= mapped.stock) return prev;
-            return prev.map(i => i.variantId === mapped.id ? { ...i, quantity: i.quantity + 1 } : i);
-          }
-          return [...prev, { product: parentProduct, quantity: 1, customPrice: mapped.sale_price, variantId: mapped.id, variantLabel: mapped.label }];
-        });
         setSearchQuery("");
+        fetchScanned()
+          .then(({ type, data }) => {
+            if (type === 'variant' && data.id === mapped.id) addScannedVariant(parentProduct, toEntry(data));
+            else addScannedVariant(parentProduct, { id: mapped.id, stock: mapped.stock, price: mapped.sale_price, label: mapped.label });
+          })
+          .catch(() => addScannedVariant(parentProduct, { id: mapped.id, stock: mapped.stock, price: mapped.sale_price, label: mapped.label }));
         return;
       }
     }
 
-    // Fallback: API call (handles edge cases not in map)
+    // Código que no está en el mapa: se busca directamente en el servidor
     const timeout = setTimeout(async () => {
       try {
-        const res = await api.get(`/products/scan/${encodeURIComponent(q)}`);
-        const { type, data } = res.data as { type: 'product' | 'variant'; data: any };
+        const { type, data } = await fetchScanned();
         if (type === 'product') {
           const p = products.find(prod => prod.id === data.id);
           if (p) { addToCart(p); setSearchQuery(""); }
@@ -280,17 +311,7 @@ export default function PosPage() {
           const variant = data as VariantOption & { products: { id: string; name: string; unit_type: string } };
           const parentProduct = products.find(p => p.id === variant.products.id);
           if (!parentProduct) return;
-          const stock = Number(variant.stock[0]?.quantity ?? 0);
-          if (stock === 0) { toast.error("Variante sin stock disponible"); setSearchQuery(""); return; }
-          const label = variantLabel(variant);
-          setCart(prev => {
-            const existing = prev.find(i => i.variantId === variant.id);
-            if (existing) {
-              if (existing.quantity >= stock) return prev;
-              return prev.map(i => i.variantId === variant.id ? { ...i, quantity: i.quantity + 1 } : i);
-            }
-            return [...prev, { product: parentProduct, quantity: 1, customPrice: Number(variant.sale_price), variantId: variant.id, variantLabel: label }];
-          });
+          addScannedVariant(parentProduct, toEntry(variant));
           setSearchQuery("");
         }
       } catch { /* not found */ }
@@ -609,12 +630,12 @@ export default function PosPage() {
                         <span className="text-app-accent font-mono text-[10px] font-black">{p.sku}</span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 justify-between sm:justify-end shrink-0 pl-11 sm:pl-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 justify-between sm:justify-end sm:shrink-0 min-w-0 pl-11 sm:pl-0">
                       {p.has_variants && <span className="px-2 py-0.5 bg-violet-500/20 text-violet-400 text-[9px] font-black rounded uppercase">Vars</span>}
                       {p.is_consignment && <span className="px-2 py-0.5 bg-amber-500/20 text-amber-400 text-[9px] font-black rounded uppercase">Consig.</span>}
                       {agotado && <span className="px-2 py-0.5 bg-rose-500/20 text-rose-500 text-[9px] font-black rounded uppercase">Agotado</span>}
                       {!p.is_consignment && !agotado && <span className="text-app-text-muted text-[10px] font-black uppercase">{p.unit_type === 'WEIGHT' ? `${p.stockCount}Kg` : `${p.stockCount}u`}</span>}
-                      <span className="text-emerald-500 font-black text-base sm:w-24 text-right">${p.sale_price.toLocaleString()}</span>
+                      <span className={`text-emerald-500 font-black sm:min-w-24 text-right whitespace-nowrap ${p.priceMin !== p.priceMax ? 'text-sm' : 'text-base'}`}>{formatProductPrice(p.sale_price, p)}</span>
                     </div>
                   </button>
                 );

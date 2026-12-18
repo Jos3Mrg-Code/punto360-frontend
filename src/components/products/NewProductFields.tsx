@@ -266,6 +266,43 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
     }
   };
 
+  /**
+   * Guarda un precio o el stock de una variante desde su campo en línea. Compara
+   * contra el último valor guardado (no contra el de cuando se abrió el formulario),
+   * para que volver a un precio anterior también se guarde. Un campo vacío o
+   * negativo no se guarda: el campo vuelve a su valor.
+   */
+  const saveVariantNumber = async (
+    input: HTMLInputElement,
+    v: VariantRow,
+    field: "sale_price" | "cost_price" | "stock",
+  ) => {
+    const current = field === "stock" ? Number(v.stock[0]?.quantity ?? 0) : Number(v[field] ?? 0);
+    const raw = input.value.trim();
+    const val = Number(raw);
+    if (raw === "" || !Number.isFinite(val) || val < 0) { input.value = String(current); return; }
+    if (val === current) return;
+    try {
+      if (field === "stock") {
+        await api.patch(`/products/${activeProductId}/variants/${v.id}/stock`, { quantity: val });
+      } else {
+        await api.put(`/products/${activeProductId}/variants/${v.id}`, { [field]: val });
+      }
+      setVariants(prev => prev.map(x => x.id !== v.id ? x
+        : field === "stock" ? { ...x, stock: [{ ...(x.stock[0] ?? {}), quantity: val }, ...x.stock.slice(1)] }
+        : { ...x, [field]: val }));
+      toast.success(field === "sale_price" ? "Precio de venta actualizado" : field === "cost_price" ? "Precio de costo actualizado" : "Stock actualizado");
+    } catch {
+      input.value = String(current);
+      toast.error(field === "stock" ? "Error al guardar stock" : "Error al guardar el precio");
+    }
+  };
+
+  /** Enter en un campo en línea lo guarda (el form bloquea el submit con Enter). */
+  const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") e.currentTarget.blur();
+  };
+
   const fetchVariantData = async (productId: string) => {
     const [attrRes, varRes] = await Promise.all([
       api.get(`/products/${productId}/attributes`),
@@ -1004,14 +1041,8 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
                                 step="0.01"
                                 defaultValue={v.cost_price ?? 0}
                                 title="Precio de costo"
-                                onBlur={async (e) => {
-                                  const val = Number(e.target.value);
-                                  if (val === Number(v.cost_price ?? 0)) return;
-                                  try {
-                                    await api.put(`/products/${activeProductId}/variants/${v.id}`, { cost_price: val });
-                                    toast.success("Precio de costo actualizado");
-                                  } catch { toast.error("Error al guardar precio de costo"); }
-                                }}
+                                onKeyDown={blurOnEnter}
+                                onBlur={(e) => saveVariantNumber(e.currentTarget, v, "cost_price")}
                                 className="w-16 bg-app-bg border border-app-border rounded-lg px-1.5 py-0.5 text-[11px] text-center text-app-text-muted focus:outline-none focus:border-app-accent/50"
                               />
                               <span className="text-app-text-muted text-xs">/</span>
@@ -1021,14 +1052,8 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
                                 step="0.01"
                                 defaultValue={v.sale_price ?? 0}
                                 title="Precio de venta"
-                                onBlur={async (e) => {
-                                  const val = Number(e.target.value);
-                                  if (val === Number(v.sale_price ?? 0)) return;
-                                  try {
-                                    await api.put(`/products/${activeProductId}/variants/${v.id}`, { sale_price: val });
-                                    toast.success("Precio de venta actualizado");
-                                  } catch { toast.error("Error al guardar precio de venta"); }
-                                }}
+                                onKeyDown={blurOnEnter}
+                                onBlur={(e) => saveVariantNumber(e.currentTarget, v, "sale_price")}
                                 className="w-16 bg-app-bg border border-app-border rounded-lg px-1.5 py-0.5 text-[11px] text-center text-emerald-400 font-bold focus:outline-none focus:border-app-accent/50"
                               />
                             </div>
@@ -1041,14 +1066,8 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
                               min="0"
                               step="1"
                               defaultValue={v.stock[0]?.quantity ?? 0}
-                              onBlur={async (e) => {
-                                const qty = Number(e.target.value);
-                                if (qty === (v.stock[0]?.quantity ?? 0)) return;
-                                try {
-                                  await api.patch(`/products/${activeProductId}/variants/${v.id}/stock`, { quantity: qty });
-                                  toast.success("Stock actualizado");
-                                } catch { toast.error("Error al guardar stock"); }
-                              }}
+                              onKeyDown={blurOnEnter}
+                              onBlur={(e) => saveVariantNumber(e.currentTarget, v, "stock")}
                               className="w-16 bg-app-bg border border-app-border rounded-lg px-2 py-0.5 text-xs text-center text-app-text focus:outline-none focus:border-app-accent/50"
                             />
                           ) : (
@@ -1064,6 +1083,7 @@ export default function NewProductFields({ initialData, onSaveSuccess, onCancel,
                             if (val === (v.barcode ?? "")) return;
                             try {
                               await api.put(`/products/${activeProductId}/variants/${v.id}`, { barcode: val || null });
+                              setVariants(prev => prev.map(x => x.id === v.id ? { ...x, barcode: val || null } : x));
                               toast.success("Código de barras guardado");
                             } catch { toast.error("Error al guardar código de barras"); }
                           }}
