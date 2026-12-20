@@ -41,6 +41,17 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
   const load = async () => {
     if (!productId) return;
     setLoading(true);
+    await refresh();
+    setLoading(false);
+  };
+
+  /**
+   * Recarga sin el indicador de carga. Solo se usa al abrir el producto y para
+   * resincronizar si un cambio falla: lo normal es actualizar la lista en pantalla
+   * al instante y guardar por detrás, sin volver a descargar todas las fotos.
+   */
+  const refresh = async () => {
+    if (!productId) return;
     try {
       const [imgRes, attrRes] = await Promise.all([
         api.get(`/products/${productId}/images`),
@@ -50,8 +61,6 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
       setValueOptions(buildValueOptions(attrRes.data));
     } catch {
       toast.error("No se pudieron cargar las fotos");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -88,21 +97,43 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
     }
   };
 
-  const patchImage = async (id: string, body: { attribute_value_id?: string | null; is_cover?: boolean }) => {
+  /** Cambia el color de una foto: se ve al instante y, si el servidor falla, vuelve atrás */
+  const setImageValue = async (id: string, attribute_value_id: string | null) => {
+    const before = images;
+    setImages(prev => prev.map(i => i.id === id ? { ...i, attribute_value_id } : i));
     try {
-      await api.patch(`/products/${productId}/images/${id}`, body);
-      await load();
+      await api.patch(`/products/${productId}/images/${id}`, { attribute_value_id });
     } catch (e: any) {
-      toast.error(e.response?.data?.message || "No se pudo actualizar la foto");
+      setImages(before);
+      toast.error(e.response?.data?.message || "No se pudo cambiar el color de la foto");
+    }
+  };
+
+  /** La portada va primero; las demás conservan su orden (igual que lo devuelve el servidor) */
+  const setCover = async (id: string) => {
+    const before = images;
+    setImages(prev => {
+      const cover = prev.find(i => i.id === id);
+      if (!cover) return prev;
+      return [{ ...cover, is_cover: true }, ...prev.filter(i => i.id !== id).map(i => ({ ...i, is_cover: false }))];
+    });
+    try {
+      await api.patch(`/products/${productId}/images/${id}`, { is_cover: true });
+    } catch (e: any) {
+      setImages(before);
+      toast.error(e.response?.data?.message || "No se pudo cambiar la portada");
     }
   };
 
   const removeImage = async (id: string) => {
     if (!confirm("¿Eliminar esta foto?")) return;
+    const before = images;
+    // Si se borra la portada, la siguiente pasa a serlo (el servidor hace lo mismo)
+    setImages(prev => prev.filter(i => i.id !== id).map((i, idx) => idx === 0 && !prev.some(p => p.id !== id && p.is_cover) ? { ...i, is_cover: true } : i));
     try {
       await api.delete(`/products/${productId}/images/${id}`);
-      await load();
     } catch (e: any) {
+      setImages(before);
       toast.error(e.response?.data?.message || "No se pudo eliminar la foto");
     }
   };
@@ -117,7 +148,7 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
       await api.patch(`/products/${productId}/images/reorder`, { ids: next.map(i => i.id) });
     } catch {
       toast.error("No se pudo cambiar el orden");
-      load();
+      refresh();
     }
   };
 
@@ -157,7 +188,7 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
                   {!isPending && valueOptions.length > 0 && (
                     <select
                       value={img.attribute_value_id ?? ""}
-                      onChange={e => patchImage(img.id, { attribute_value_id: e.target.value || null })}
+                      onChange={e => setImageValue(img.id, e.target.value || null)}
                       className="w-full bg-app-bg border border-app-border rounded-lg px-2 py-1 text-[11px] text-app-text focus:outline-none"
                     >
                       <option value="">Foto general</option>
@@ -172,7 +203,7 @@ export default function ProductImagesManager({ productId, canEdit, attributesVer
                         <button type="button" title="Mover a la derecha" disabled={index === items.length - 1} onClick={() => move(index, 1)}
                           className="p-1 rounded-md text-app-text-muted hover:text-app-text disabled:opacity-30"><ChevronRight size={14} /></button>
                         {!img.is_cover && (
-                          <button type="button" title="Usar como portada" onClick={() => patchImage(img.id, { is_cover: true })}
+                          <button type="button" title="Usar como portada" onClick={() => setCover(img.id)}
                             className="p-1 rounded-md text-app-text-muted hover:text-amber-400"><Star size={14} /></button>
                         )}
                       </div>
