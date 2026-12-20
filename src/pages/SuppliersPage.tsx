@@ -29,6 +29,7 @@ interface PurchasePayment {
     id: string;
     amount: number;
     payment_method: string | null;
+    payment_source: string | null;
     notes: string | null;
     created_at: string;
     users: { name: string } | null;
@@ -132,6 +133,13 @@ export default function SuppliersPage() {
     const [payMethod, setPayMethod] = useState("CASH");
     const [paySource, setPaySource] = useState<"CASH" | "CARTERA">("CASH");
     const [isSubmittingPay, setIsSubmittingPay] = useState(false);
+
+    // Edit payment modal
+    const [editingPayment, setEditingPayment] = useState<{ purchaseId: string; payment: PurchasePayment } | null>(null);
+    const [editPayAmount, setEditPayAmount] = useState("");
+    const [editPayMethod, setEditPayMethod] = useState("CASH");
+    const [editPaySource, setEditPaySource] = useState<"CASH" | "CARTERA">("CASH");
+    const [isSubmittingEditPay, setIsSubmittingEditPay] = useState(false);
 
     // Edit / cancel purchase
     const [editingPurchase, setEditingPurchase] = useState<SupplierPurchase | null>(null);
@@ -296,6 +304,37 @@ export default function SuppliersPage() {
             toast.error(e?.response?.data?.message ?? "Error registrando el abono");
         } finally {
             setIsSubmittingPay(false);
+        }
+    };
+
+    // ── Edit payment ────────────────────────────────────────────────────────
+
+    const openEditPayment = (purchaseId: string, payment: PurchasePayment) => {
+        setEditingPayment({ purchaseId, payment });
+        setEditPayAmount(String(payment.amount));
+        setEditPayMethod(payment.payment_method ?? "CASH");
+        setEditPaySource(payment.payment_source === "CARTERA" ? "CARTERA" : "CASH");
+    };
+
+    const submitEditPayment = async () => {
+        if (!editingPayment || editPayAmount === "") return;
+        const amount = parseFloat(editPayAmount);
+        if (isNaN(amount) || amount < 0) return;
+        setIsSubmittingEditPay(true);
+        try {
+            const res = await api.patch(`/purchases/${editingPayment.purchaseId}/payments/${editingPayment.payment.id}`, {
+                amount,
+                method: editPayMethod,
+                paymentSource: editPaySource,
+            });
+            (res.data?.notes ?? []).forEach((n: string) => toast.warning(n));
+            toast.success("Pago actualizado.");
+            setEditingPayment(null);
+            await reloadAfterChange();
+        } catch (e: any) {
+            toast.error(e?.response?.data?.message ?? "Error al editar el pago");
+        } finally {
+            setIsSubmittingEditPay(false);
         }
     };
 
@@ -628,9 +667,16 @@ export default function SuppliersPage() {
                                                                                 {i + 1}
                                                                             </span>
                                                                             <div className="min-w-0">
-                                                                                <p className="text-[11px] text-app-text font-bold">
+                                                                                <p className="text-[11px] text-app-text font-bold flex items-center gap-1.5">
                                                                                     <MethodIcon method={pay.payment_method} />
                                                                                     {methodLabel[pay.payment_method ?? ""] ?? pay.payment_method ?? "—"}
+                                                                                    {pay.payment_source && (
+                                                                                        <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wide ${
+                                                                                            pay.payment_source === "CARTERA" ? "bg-cyan-500/15 text-cyan-400" : "bg-violet-500/15 text-violet-400"
+                                                                                        }`}>
+                                                                                            {pay.payment_source === "CARTERA" ? "Cartera" : "Caja"}
+                                                                                        </span>
+                                                                                    )}
                                                                                 </p>
                                                                                 <p className="text-[10px] text-app-text-muted truncate">
                                                                                     {fDate(pay.created_at)}
@@ -639,9 +685,20 @@ export default function SuppliersPage() {
                                                                                 </p>
                                                                             </div>
                                                                         </div>
-                                                                        <span className="text-sm font-black text-emerald-400 shrink-0">
-                                                                            {cop(Number(pay.amount))}
-                                                                        </span>
+                                                                        <div className="flex items-center gap-2 shrink-0">
+                                                                            <span className="text-sm font-black text-emerald-400">
+                                                                                {cop(Number(pay.amount))}
+                                                                            </span>
+                                                                            {canEditPurchases && p.status !== "CANCELLED" && (
+                                                                                <button
+                                                                                    onClick={() => openEditPayment(p.id, pay)}
+                                                                                    className="text-app-text-muted hover:text-violet-400 transition-colors"
+                                                                                    title="Editar pago"
+                                                                                >
+                                                                                    <Edit2 size={12} />
+                                                                                </button>
+                                                                            )}
+                                                                        </div>
                                                                     </div>
                                                                 ))}
 
@@ -840,6 +897,94 @@ export default function SuppliersPage() {
                             >
                                 {isSubmittingPay ? "Registrando..." : <>
                                     <Plus size={15} /> Registrar Abono
+                                </>}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ── Edit Payment Modal ──────────────────────────────────────── */}
+            {editingPayment && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                    <div className="absolute inset-0 bg-app-bg/80 backdrop-blur-sm" onClick={() => setEditingPayment(null)} />
+                    <div className="relative w-full max-w-sm bg-app-card border border-app-border rounded-2xl shadow-2xl p-6">
+                        <div className="flex items-center justify-between mb-5">
+                            <h3 className="font-black text-app-text">Editar Pago</h3>
+                            <button onClick={() => setEditingPayment(null)} className="text-app-text-muted hover:text-app-text">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="space-y-3">
+                            <div>
+                                <label className="block text-[10px] font-black text-app-text-muted uppercase tracking-widest mb-1">Monto</label>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={editPayAmount}
+                                    onChange={e => setEditPayAmount(e.target.value)}
+                                    className="w-full bg-app-bg border border-app-border rounded-xl px-4 py-3 text-xl font-black text-app-text focus:outline-none focus:border-violet-500/50"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-black text-app-text-muted uppercase tracking-widest mb-1">Fuente del pago</label>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {[
+                                        { id: "CASH" as const, label: "Sale de caja" },
+                                        { id: "CARTERA" as const, label: "Sale de cartera" },
+                                    ].map(s => (
+                                        <button
+                                            key={s.id}
+                                            onClick={() => setEditPaySource(s.id)}
+                                            className={`py-2 rounded-xl border text-xs font-black uppercase tracking-wider transition-all ${
+                                                editPaySource === s.id
+                                                    ? "bg-violet-500/10 border-violet-500/50 text-violet-400"
+                                                    : "border-app-border text-app-text-muted hover:border-app-text"
+                                            }`}
+                                        >
+                                            {s.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-black text-app-text-muted uppercase tracking-widest mb-1">Método de Pago</label>
+                                <div className="grid grid-cols-3 gap-2">
+                                    {[
+                                        { id: "CASH", label: "Efectivo", Icon: Banknote },
+                                        { id: "CARD", label: "Tarjeta", Icon: CreditCard },
+                                        { id: "TRANSFER", label: "Transf.", Icon: ArrowLeftRight },
+                                    ].map(m => (
+                                        <button
+                                            key={m.id}
+                                            onClick={() => setEditPayMethod(m.id)}
+                                            className={`flex flex-col items-center gap-1 py-2.5 rounded-xl border text-xs font-bold transition-all ${
+                                                editPayMethod === m.id
+                                                    ? "bg-violet-500/10 border-violet-500/50 text-violet-400"
+                                                    : "border-app-border text-app-text-muted hover:border-app-text"
+                                            }`}
+                                        >
+                                            <m.Icon size={16} />
+                                            {m.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <p className="text-[10px] text-app-text-muted leading-relaxed">
+                                Si cambias el monto o la fuente, se registra un ajuste nuevo en caja/cartera (fechado hoy) — no se modifica ningún cierre de caja ya hecho.
+                            </p>
+                        </div>
+                        <div className="flex gap-3 mt-5">
+                            <button onClick={() => setEditingPayment(null)} className="flex-1 py-2.5 rounded-xl border border-app-border text-app-text-muted text-sm font-bold hover:text-app-text transition-colors">
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={submitEditPayment}
+                                disabled={isSubmittingEditPay || editPayAmount === "" || Number(editPayAmount) < 0}
+                                className="flex-[2] py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-black text-sm transition-colors disabled:opacity-40 flex items-center justify-center gap-2"
+                            >
+                                {isSubmittingEditPay ? "Guardando..." : <>
+                                    <CheckCircle2 size={15} /> Guardar Cambios
                                 </>}
                             </button>
                         </div>
