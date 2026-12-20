@@ -3,7 +3,7 @@ import { scannerNormalize } from "../utils/scannerFix";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { printReceipt, formatSaleNumber, getPaperWidth, PAPER_WIDTH_KEY, type ReceiptHeader } from "../lib/receipt";
-import { ShoppingCart, Search, CreditCard, Banknote, Building2, Plus, Minus, Trash2, CheckCircle2, Loader2, AlertTriangle, TrendingUp, Receipt, Wallet, UserCheck, X, Pause, Clock, Layers, ScanLine, SplitSquareHorizontal, PiggyBank } from "lucide-react";
+import { ShoppingCart, Search, CreditCard, Banknote, Building2, Plus, Minus, Trash2, CheckCircle2, Loader2, AlertTriangle, TrendingUp, Receipt, Wallet, UserCheck, X, Pause, Clock, Layers, ScanLine, SplitSquareHorizontal, PiggyBank, Percent } from "lucide-react";
 import { api } from "../api/axios";
 import { useAuth } from "../auth/AuthContext";
 import BarcodeScannerModal from "../components/ui/BarcodeScannerModal";
@@ -65,6 +65,10 @@ interface CartItem {
   customPrice: number;
   variantId?: string;
   variantLabel?: string;
+  // Stock de la variante al momento de agregarla — para productos simples se usa
+  // product.stockCount, pero el stock de variante no vive ahí, así que sin esto
+  // el tope de cantidad quedaba sin aplicar una vez cerrado el selector de variante.
+  maxStock?: number;
 }
 
 export default function PosPage() {
@@ -106,6 +110,29 @@ export default function PosPage() {
   const [paperWidth, setPaperWidth] = useState<number>(getPaperWidth);
   const [receiptInfo, setReceiptInfo] = useState<ReceiptHeader | null>(null);
   const variantMap = useRef<Record<string, VariantMapEntry>>({});
+
+  // Descuento manual de toda la tienda (interruptor + % editable, sin fecha de vigencia)
+  const [discountActive, setDiscountActive] = useState(false);
+  const [discountPercent, setDiscountPercent] = useState(0);
+  const [showDiscountModal, setShowDiscountModal] = useState(false);
+  const [discountDraftActive, setDiscountDraftActive] = useState(false);
+  const [discountDraftPercent, setDiscountDraftPercent] = useState("0");
+
+  // Copia del descuento en un ref: fetchProducts se llama desde el useEffect de
+  // montaje y desde el intervalo, que guardan la version de la funcion del primer
+  // render; si withDiscount leyera el estado veria siempre el valor inicial (apagado)
+  // y el catalogo saldria sin descuento.
+  const discountRef = useRef({ active: false, percent: 0 });
+  const applyDiscountState = (active: boolean, percent: number) => {
+    discountRef.current = { active, percent };
+    setDiscountActive(active);
+    setDiscountPercent(percent);
+  };
+
+  const withDiscount = (price: number) => {
+    const { active, percent } = discountRef.current;
+    return active && percent > 0 ? Math.round(price * (1 - percent / 100)) : price;
+  };
 
   const fetchShiftStats = async () => {
     try {
@@ -184,8 +211,17 @@ export default function PosPage() {
     api.get("/products/variant-map").then(res => { variantMap.current = res.data; }).catch(() => {});
   };
 
+  const fetchDiscount = async () => {
+    try {
+      const res = await api.get("/companies/discount");
+      applyDiscountState(!!res.data.active, Number(res.data.percent) || 0);
+    } catch { /* silencioso */ }
+  };
+
   useEffect(() => {
-    fetchProducts();
+    // El descuento debe quedar cargado ANTES de pintar el catálogo, para que
+    // los precios con descuento salgan bien desde el primer render.
+    fetchDiscount().then(fetchProducts);
     fetchCustomers();
     fetchVariantMap();
     api.get("/companies/receipt-info").then(res => setReceiptInfo(res.data)).catch(() => {});
@@ -202,9 +238,10 @@ export default function PosPage() {
     // El catálogo (con stock) se carga una sola vez al abrir el POS; si la pantalla
     // queda abierta un buen rato y otro dispositivo vende el mismo producto, el stock
     // en pantalla queda desactualizado aunque el backend sí lo valide en tiempo real.
+    // También recoge si otro dispositivo activó/cambió el descuento de toda la tienda.
     // Refrescamos cada 2 min para que lo que se ve coincida con lo que el backend aceptará.
     const interval = setInterval(() => {
-      fetchProducts();
+      fetchDiscount().then(fetchProducts);
       fetchVariantMap();
     }, 120000);
     // Al volver a esta pestaña (p. ej. después de cambiar un precio en otra) se
@@ -219,19 +256,24 @@ export default function PosPage() {
   const fetchProducts = async () => {
     try {
       const res = await api.get("/products");
-      const mapped = res.data.map((p: any) => ({
+      const mapped = res.data.map((p: any) => {
+        // El rango de las variantes también lleva el descuento: es el precio que se cobra al agregarlas.
+        const range = variantPriceRange(p);
+        return {
         id: p.id,
         sku: p.sku,
         name: p.name,
         cost_price: p.cost_price,
-        sale_price: Number(p.sale_price),
+        sale_price: withDiscount(Number(p.sale_price)),
         unit_type: p.unit_type || "UNIT",
         stockCount: p.stock && p.stock.length > 0 ? Number(p.stock[0].quantity) : 0,
         is_active: p.is_active,
         is_consignment: p.is_consignment ?? false,
         has_variants: p.has_variants ?? false,
-        ...variantPriceRange(p),
-      }));
+        priceMin: range.priceMin === undefined ? undefined : withDiscount(range.priceMin),
+        priceMax: range.priceMax === undefined ? undefined : withDiscount(range.priceMax),
+      };
+      });
       setProducts(mapped);
     } catch (error) {
       console.error("Error fetching POS products", error);
@@ -263,9 +305,9 @@ export default function PosPage() {
         const existing = prev.find(i => i.variantId === v.id);
         if (existing) {
           if (existing.quantity >= v.stock) return prev;
-          return prev.map(i => i.variantId === v.id ? { ...i, quantity: i.quantity + 1 } : i);
+          return prev.map(i => i.variantId === v.id ? { ...i, quantity: i.quantity + 1, maxStock: v.stock } : i);
         }
-        return [...prev, { product: parentProduct, quantity: 1, customPrice: v.price, variantId: v.id, variantLabel: v.label }];
+        return [...prev, { product: parentProduct, quantity: 1, customPrice: withDiscount(v.price), variantId: v.id, variantLabel: v.label, maxStock: v.stock }];
       });
     };
 
@@ -396,7 +438,7 @@ export default function PosPage() {
         if (existing.quantity >= stock) return prev;
         return prev.map((item) => item.variantId === variant.id ? { ...item, quantity: item.quantity + 1 } : item);
       }
-      return [...prev, { product, quantity: 1, customPrice: Number(variant.sale_price), variantId: variant.id, variantLabel: label }];
+      return [...prev, { product, quantity: 1, customPrice: withDiscount(Number(variant.sale_price)), variantId: variant.id, variantLabel: label, maxStock: stock }];
     });
     setVariantPrompt(null);
     setSearchQuery("");
@@ -432,11 +474,31 @@ export default function PosPage() {
       if (cartKey(item) !== key) return item;
       const newQty = item.quantity + delta;
       if (newQty <= 0) return item;
-      const maxStock = item.variantId
-        ? variantPrompt?.variants.find(v => v.id === item.variantId)?.stock[0]?.quantity ?? 9999
-        : item.product.stockCount;
+      const maxStock = item.variantId ? (item.maxStock ?? 9999) : item.product.stockCount;
       if (newQty > maxStock) return item;
       return { ...item, quantity: newQty };
+    }));
+  };
+
+  // Escribir la cantidad directamente desde el teclado (en vez de solo +/-).
+  // Se deja escribir cualquier número mientras el cajero teclea; el tope de
+  // stock se aplica al salir del campo (onBlur), no en cada tecla, para no
+  // pelearle el valor mientras todavía está escribiendo (ej. de "1" a "12").
+  const setQuantityTyped = (key: string, raw: string) => {
+    setCart((prev) => prev.map(item => {
+      if (cartKey(item) !== key) return item;
+      const parsed = parseInt(raw, 10);
+      if (isNaN(parsed)) return item;
+      return { ...item, quantity: parsed };
+    }));
+  };
+
+  const clampQuantity = (key: string) => {
+    setCart((prev) => prev.map(item => {
+      if (cartKey(item) !== key) return item;
+      const maxStock = item.variantId ? (item.maxStock ?? 9999) : item.product.stockCount;
+      const clamped = Math.min(Math.max(item.quantity || 1, 1), maxStock);
+      return { ...item, quantity: clamped };
     }));
   };
 
@@ -647,6 +709,24 @@ export default function PosPage() {
           className="p-3 bg-app-card border border-app-border rounded-2xl text-app-text-muted hover:text-app-accent hover:border-app-accent/40 transition-colors shrink-0 shadow-sm">
           <ScanLine size={20} />
         </button>
+        {(discountActive || !isCajero) && (
+          <button
+            onClick={() => {
+              if (isCajero) return;
+              setDiscountDraftActive(discountActive);
+              setDiscountDraftPercent(String(discountPercent));
+              setShowDiscountModal(true);
+            }}
+            className={`flex items-center gap-2 px-4 py-3 rounded-2xl border shrink-0 shadow-sm transition-colors ${discountActive ? 'bg-amber-500/10 border-amber-500/40 text-amber-400' : 'bg-app-card border-app-border text-app-text-muted'} ${isCajero ? 'cursor-default' : 'hover:border-amber-500/40'}`}
+            title={isCajero ? undefined : "Descuento de toda la tienda"}
+          >
+            <Percent size={16} />
+            <div className="flex flex-col items-start leading-none">
+              <span className="text-[9px] font-black uppercase tracking-widest">Descuento</span>
+              <span className="text-sm font-black">{discountActive ? `${discountPercent}% OFF` : 'Apagado'}</span>
+            </div>
+          </button>
+        )}
         {!isCajero && (
           <button onClick={() => setShowStats(true)}
             className="flex items-center gap-2 px-4 py-3 bg-app-card border border-app-border rounded-2xl hover:border-app-accent/40 transition-colors shrink-0 shadow-sm">
@@ -732,7 +812,16 @@ export default function PosPage() {
                       ) : (
                         <div className="flex items-center bg-app-accent/10 rounded-lg p-0.5 border border-app-accent/10 shrink-0">
                           <button onClick={() => updateQuantity(key, -1)} className="p-0.5 hover:bg-app-accent/20 rounded text-app-accent transition-colors"><Minus size={12} /></button>
-                          <span className="w-6 text-center text-xs font-black text-app-text">{item.quantity}</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={item.quantity}
+                            onChange={(e) => setQuantityTyped(key, e.target.value)}
+                            onBlur={() => clampQuantity(key)}
+                            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                            onFocus={(e) => e.target.select()}
+                            className="w-9 text-center text-xs font-black text-app-text bg-transparent focus:outline-none focus:bg-app-bg rounded"
+                          />
                           <button onClick={() => updateQuantity(key, 1)} className="p-0.5 hover:bg-app-accent/20 rounded text-app-accent transition-colors"><Plus size={12} /></button>
                         </div>
                       )}
@@ -1077,7 +1166,10 @@ export default function PosPage() {
                       <span className="text-[10px] font-mono text-app-text-muted">{v.sku}</span>
                     </div>
                     <div className="flex flex-col items-end gap-1">
-                      <span className="text-emerald-400 font-black">${Number(v.sale_price).toLocaleString()}</span>
+                      {discountActive && discountPercent > 0 && (
+                        <span className="text-app-text-muted text-[10px] line-through">${Number(v.sale_price).toLocaleString()}</span>
+                      )}
+                      <span className="text-emerald-400 font-black">${withDiscount(Number(v.sale_price)).toLocaleString()}</span>
                       <span className={`text-[10px] font-black uppercase ${agotada ? 'text-rose-400' : 'text-app-text-muted'}`}>
                         {agotada ? 'Agotado' : `${stock} Un.`}
                       </span>
@@ -1146,6 +1238,66 @@ export default function PosPage() {
             <div className="flex gap-3 w-full">
               <button onClick={() => setWeightPrompt(null)} className="flex-1 py-4 rounded-xl border border-app-border text-app-text-muted font-black uppercase text-[10px] tracking-widest hover:text-app-text transition-colors">Cerrar</button>
               <button onClick={commitWeightSale} className="flex-1 py-4 rounded-xl bg-app-accent hover:bg-app-accent-hover text-white font-black uppercase text-[10px] tracking-widest transition-all shadow-lg shadow-app-accent/20">Agregar</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showDiscountModal && (
+        <div className="fixed inset-0 z-[100] flex justify-center items-center p-4">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-md" onClick={() => setShowDiscountModal(false)}></div>
+          <div className="relative w-full max-w-sm bg-app-bg rounded-3xl shadow-2xl border border-app-border p-6 flex flex-col animate-in zoom-in duration-300">
+            <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center mb-4 shadow-inner self-center">
+              <Percent size={32} />
+            </div>
+            <h2 className="text-xl font-black text-app-text text-center mb-1 tracking-tight">Descuento de toda la tienda</h2>
+            <p className="text-[10px] font-black uppercase text-center text-app-text-muted mb-6 tracking-widest">Aplica a todos los productos, sin excepción</p>
+
+            <div className="flex items-center justify-between bg-app-card border border-app-border rounded-2xl px-4 py-3 mb-4">
+              <span className="text-sm font-bold text-app-text">Descuento activo</span>
+              <button
+                onClick={() => setDiscountDraftActive(v => !v)}
+                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${discountDraftActive ? 'bg-amber-500' : 'bg-app-border'}`}
+              >
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${discountDraftActive ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            <div className="mb-6">
+              <label className="block text-[10px] font-black uppercase text-app-text-muted tracking-widest mb-2">Porcentaje de descuento</label>
+              <div className="relative">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={discountDraftPercent}
+                  onChange={(e) => setDiscountDraftPercent(e.target.value)}
+                  className="w-full bg-app-accent/5 border border-app-border rounded-2xl px-4 py-4 text-center text-3xl font-black text-amber-400 focus:outline-none focus:ring-4 focus:ring-amber-500/10 shadow-inner"
+                  placeholder="0"
+                />
+                <span className="absolute right-5 top-1/2 -translate-y-1/2 text-app-text-muted font-black text-lg">%</span>
+              </div>
+            </div>
+
+            <div className="flex gap-3 w-full">
+              <button onClick={() => setShowDiscountModal(false)} className="flex-1 py-4 rounded-xl border border-app-border text-app-text-muted font-black uppercase text-[10px] tracking-widest hover:text-app-text transition-colors">Cancelar</button>
+              <button
+                onClick={async () => {
+                  const pct = Math.min(100, Math.max(0, parseFloat(discountDraftPercent) || 0));
+                  try {
+                    await api.patch("/companies/discount", { active: discountDraftActive, percent: pct });
+                    applyDiscountState(discountDraftActive, pct);
+                    setShowDiscountModal(false);
+                    fetchProducts();
+                    toast.success(discountDraftActive ? `Descuento del ${pct}% activado para toda la tienda` : "Descuento desactivado");
+                  } catch (e: any) {
+                    toast.error(e.response?.data?.message || "No se pudo actualizar el descuento");
+                  }
+                }}
+                className="flex-1 py-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-black font-black uppercase text-[10px] tracking-widest transition-all shadow-lg shadow-amber-500/20"
+              >
+                Guardar
+              </button>
             </div>
           </div>
         </div>
