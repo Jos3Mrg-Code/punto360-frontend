@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { Package, LayoutDashboard, ShoppingCart, History, Factory, Layers, PackagePlus, Truck, Users, BarChart3, Archive, ChevronLeft, ChevronRight, Palette, X, Briefcase, FileUp, Tag, ArrowLeftRight, Handshake, Boxes } from "lucide-react";
+import { Package, LayoutDashboard, ShoppingCart, History, Layers, PackagePlus, Truck, Users, BarChart3, Archive, ChevronLeft, ChevronRight, Palette, X, Briefcase, FileUp, Tag, ArrowLeftRight, Handshake, Boxes } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
+import BrandWordmark from "./BrandWordmark";
+import Punto360Icono from "../assets/imgs/Punto360Icono.svg";
 
 interface SidebarProps {
     isMobileOpen?: boolean;
@@ -73,13 +75,13 @@ export default function Sidebar({ isMobileOpen = false, onClose }: SidebarProps)
             }`}
         >
             {/* Branding / Logo */}
-            <div className="h-20 flex items-center px-6 border-b border-app-border overflow-hidden whitespace-nowrap shrink-0">
-                <div className="p-2 bg-app-accent rounded-xl shadow-lg shrink-0">
-                    <Factory className="text-white" size={24} />
+            <div className={`h-20 flex items-center border-b border-app-border overflow-hidden whitespace-nowrap shrink-0 ${isCollapsed && !isMobile ? "justify-center" : "px-5"}`}>
+                <div className="w-12 h-12 p-1 flex items-center justify-center bg-white rounded-xl shadow-lg shrink-0">
+                    <img src={Punto360Icono} alt={isCollapsed && !isMobile ? "Punto 360" : ""} className="w-full h-full object-contain" />
                 </div>
                 {(!isCollapsed || isMobile) && (
-                    <div className="ml-4 flex flex-col flex-1">
-                        <span className="font-bold text-lg tracking-wider text-app-text">PUNTO 360</span>
+                    <div className="ml-3 flex flex-col flex-1 gap-1.5">
+                        <BrandWordmark className="w-32 h-auto text-app-text" />
                         <span className="text-[10px] uppercase tracking-[0.2em] text-app-accent font-bold">Manager POS</span>
                     </div>
                 )}
