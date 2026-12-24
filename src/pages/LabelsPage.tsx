@@ -468,7 +468,13 @@ function buildLabelCode(products: LabelProduct[], config: LabelConfig): string {
 async function printZplViaQZ(printerName: string, zpl: string): Promise<void> {
     const qz = await getQZ();
     await connectQZ(qz);
-    const cfg = qz.configs.create(printerName);
+    // En macOS/Linux, CUPS detecta el ZPL/TSPL como texto y lo imprime literal;
+    // forceRaw lo envia directo, sin driver. QZ Tray no lo soporta en Windows,
+    // donde se conserva la configuracion por defecto.
+    const isWindows = /Windows/i.test(navigator.userAgent);
+    const cfg = isWindows
+        ? qz.configs.create(printerName)
+        : qz.configs.create(printerName, { forceRaw: true });
     await qz.print(cfg, [{ type: "raw", format: "plain", data: zpl }]);
 }
 
