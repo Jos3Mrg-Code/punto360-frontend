@@ -177,6 +177,9 @@ async function connectQZ(qz: any): Promise<void> {
             .catch(reject)
     );
 
+    // Debe coincidir con el algoritmo del backend (qz-sign.service.ts);
+    // QZ Tray asume SHA1 si no se indica y rechaza la firma.
+    qz.security.setSignatureAlgorithm("SHA512");
     qz.security.setSignaturePromise((toSign: string) => (resolve: any, reject: any) =>
         api.post("/qz/sign", { request: toSign })
             .then((r: any) => resolve(r.data.signature))
